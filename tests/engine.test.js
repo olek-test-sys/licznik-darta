@@ -109,12 +109,12 @@ test('rozkład kolejek i średnia według numeru kolejki', () => {
 });
 test('tarcza: punkt dotknięcia daje właściwe pole', async () => {
   const { dartAt, ORDER } = await import('../docs/dartboard.js');
-  assert.equal(dartAt(0, 0), 'D25'); assert.equal(dartAt(0, 30), 'S25'); assert.equal(dartAt(0, -151), null);
-  ORDER.forEach((n, i) => { for (const off of [-8.5, 0, 8.5]) for (const [r, m] of [[45, 'T'], [76, 'T'], [84, 'S'], [105, 'S'], [118, 'D'], [148, 'D']]) {
+  assert.equal(dartAt(0, 0), 'D25'); assert.equal(dartAt(0, 28), 'S25'); assert.equal(dartAt(0, -151), null);
+  ORDER.forEach((n, i) => { for (const off of [-8.5, 0, 8.5]) for (const [r, m] of [[32, 'S'], [69, 'S'], [73, 'T'], [97, 'T'], [101, 'S'], [127, 'S'], [131, 'D'], [148, 'D']]) {
     const a = ((i * 18 + off) * Math.PI) / 180;
     assert.equal(dartAt(r * Math.sin(a), -r * Math.cos(a)), m + n);
   } });
-  assert.equal(dartAt(76, 0), 'T6'); assert.equal(dartAt(0, 76), 'T3'); assert.equal(dartAt(-76, 0), 'T11');
+  assert.equal(dartAt(85, 0), 'T6'); assert.equal(dartAt(0, 85), 'T3'); assert.equal(dartAt(-85, 0), 'T11');
 });
 test('bot trzyma ustawioną średnią i nie rzuca niemożliwych lotek', async () => {
   const { botDart } = await import('../docs/bot.js');
@@ -146,11 +146,4 @@ test('trening: pola po 3 lotki, trafienia i najlepsza runda', async () => {
   const s = drillStats([d, { ...d, id: 'b', mode: 'one', hits: '1010' }, { ...d, id: 'c', player: 'y' }], 'x');
   assert.equal(s.attempts, 67); assert.equal(s.hits, 5); assert.equal(s.best, 3); assert.equal(s.rounds.length, 1);
   const t20 = s.targets.find(t => t.target === 20); assert.equal(t20.attempts, 7); assert.equal(t20.hits, 2);
-});
-test('sędzia: angielskie wyniki kolejek', async () => {
-  const { call } = await import('../docs/voice.js');
-  const t = n => call(n).map(x => x.text).join(' ');
-  assert.equal(t(180), 'One hundred and eighty!'); assert.equal(t(140), 'One hundred and forty!'); assert.equal(t(100), 'One hundred');
-  assert.equal(t(45), 'forty-five'); assert.equal(t(119), 'One hundred and nineteen'); assert.equal(t(0), 'No score'); assert.equal(t(60), 'sixty');
-  for (let n = 0; n <= 180; n++) assert.ok(!/undefined|-$/.test(t(n)), String(n));
 });

@@ -47,7 +47,6 @@ h1 { font-size: 26px; line-height: 1.2; } h2 { font-size: 17px; margin-bottom: 1
 #board { flex: 0 0 auto; display: grid; gap: 8px; }
 .bar { display: flex; align-items: center; justify-content: space-between; color: var(--dim); font-size: 14px; }
 .bar button { padding: 0 12px; background: none; }
-.bar .right { display: flex; align-items: center; } .bar .spk { width: 48px; padding: 0; display: grid; place-items: center; } .bar .spk[aria-pressed=true] { color: var(--green-ink); }
 .players { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
 .pl { background: var(--panel); border-radius: 10px; padding: 6px 10px; min-width: 0; border-bottom: 4px solid transparent; }
 .pl.on { border-color: var(--cream); }
@@ -80,7 +79,7 @@ h1 { font-size: 26px; line-height: 1.2; } h2 { font-size: 17px; margin-bottom: 1
 #zoom { flex: 1 1 0; min-height: 0; overflow: hidden; border-radius: 14px; }
 #target.zoomed { transition: transform .12s ease-out; }
 #target { display: block; height: 100%; width: 100%; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
-#target [data-d] { stroke: var(--bg); stroke-width: 1.5; } #target .sel { fill: var(--b-sel); } #target text { font: 700 17px var(--num); pointer-events: none; }
+#target [data-d] { stroke: var(--bg); stroke-width: 1.5; } #target .sel { fill: var(--b-sel); } #target text { fill: currentColor; font: 700 18px var(--num); pointer-events: none; }
 .under { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; flex: 0 0 52px; } #keys .under button { font-size: 20px; grid-column: auto; } #keys .under .alt { font-size: 17px; }
 .aiming .now .rem { font-size: 58px; } .aiming .now { padding-block: 6px 8px; } .aiming .live { margin-top: 4px; } .aiming .slots span { height: 32px; line-height: 28px; }
 #aim { position: fixed; transform: translate(-50%, -50%); background: var(--ink); color: var(--bg); font: 700 34px/1 var(--num); padding: 10px 18px; border-radius: 12px; pointer-events: none; opacity: 0; box-shadow: 0 0 0 3px var(--bg); }

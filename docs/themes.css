@@ -5,7 +5,7 @@
   --cream: #ddd0ae; --dark: #1a1b14; --now-dim: #55523d; --now-line: #b3a681; --now-accent: #17573a;
   --green: #23714d; --on-green: #ffffff; --green-ink: #7cc7a0; --red: #9c3f35; --red-ink: #ee9a8c;
   --dbl: #21482f; --dbl-ink: #cfe9d9; --trb: #57291f; --trb-ink: #f2d3cb; --dbl-key: #1f3a29; --trb-key: #452620;
-  --b-dark: #282a22; --b-light: #b5a985; --b-red: #8a4036; --b-green: #35694c; --b-on-dark: #ece4cf; --b-on-light: #1a1b14; --b-sel: #ffffff;
+  --b-dark: #282a22; --b-light: #b5a985; --b-red: #8a4036; --b-green: #35694c; --b-sel: #ffffff;
   --c1: #199e70; --c2: #d95926; --r0: #262921; --r1: #17452f; --r2: #1a6547; --r3: #1f8a61; --r4: #4cb98b; --r5: #a5e6c8; --mark: #ffffff;
 }
 [data-theme=granatowy] {
@@ -14,7 +14,7 @@
   --cream: #2a4a7c; --dark: #ffffff; --now-dim: #c3d2ea; --now-line: #6484b5; --now-accent: #ffd08a;
   --green: #2f68b8; --on-green: #ffffff; --green-ink: #8fbcf5; --red: #a84848; --red-ink: #f5a3a0;
   --dbl: #1f4a6b; --dbl-ink: #d3eafa; --trb: #5c3350; --trb-ink: #f5d9ec; --dbl-key: #1d3c56; --trb-key: #472c42;
-  --b-dark: #222b3c; --b-light: #8d9bb3; --b-red: #7d4569; --b-green: #35698f; --b-on-dark: #e6ebf4; --b-on-light: #10151f; --b-sel: #ffffff;
+  --b-dark: #222b3c; --b-light: #8d9bb3; --b-red: #7d4569; --b-green: #35698f; --b-sel: #ffffff;
   --c1: #3987e5; --c2: #d95926; --r0: #212a3a; --r1: #1d3d66; --r2: #235691; --r3: #3478c6; --r4: #6ba6ea; --r5: #bcd9fb; --mark: #ffffff;
 }
 [data-theme=jasny] {
@@ -23,6 +23,6 @@
   --cream: #1f4d3a; --dark: #ffffff; --now-dim: #c4d9cd; --now-line: #6f9a85; --now-accent: #f6d58c;
   --green: #1f6b4b; --on-green: #ffffff; --green-ink: #1f6b4b; --red: #a8443a; --red-ink: #a2352b;
   --dbl: #b9d9c7; --dbl-ink: #123f2b; --trb: #ebc7c0; --trb-ink: #5f1f17; --dbl-key: #cfe5d8; --trb-key: #f2dad5;
-  --b-dark: #46504a; --b-light: #f7f5ec; --b-red: #b0645a; --b-green: #568b70; --b-on-dark: #ffffff; --b-on-light: #1c241f; --b-sel: #ffd25e;
+  --b-dark: #46504a; --b-light: #f7f5ec; --b-red: #b0645a; --b-green: #568b70; --b-sel: #ffd25e;
   --c1: #15805a; --c2: #c2571f; --r0: #dde3db; --r1: #bfe0cf; --r2: #8cc9ab; --r3: #4fa882; --r4: #1f7f5b; --r5: #0c4a34; --mark: #1c241f;
 }
