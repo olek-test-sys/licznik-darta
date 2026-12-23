@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { replay, checkout, points, isDouble, isValidDart } from '../docs/engine.js';
+import { compute, lastThree, forget } from '../docs/stats.js';
+
+const base = { start: 501, doubleIn: false, doubleOut: true, mode: 'legs', legs: 1, sets: 1 };
+const mk = (darts, cfg = {}, n = 2) => ({ cfg: { ...base, ...cfg }, startedAt: 0, darts: darts.trim() ? darts.trim().split(/\s+/) : [],
+  players: Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'P' + i })) });
+const T = 'T20 T20 T20 ', M = 'M M M ';
+
+test('odejmowanie i zmiana gracza po 3 lotkach', () => {
+  const s = replay(mk('T20 5 D16'.replace('5', 'S5')));
+  assert.deepEqual(s.scores, [404, 501]); assert.equal(s.turn, 1);
+});
+test('lotka 9: 501 zamknięte podwójną', () => {
+  const s = replay(mk(T + M + T + M + 'T20 T19 D12'));
+  assert.equal(s.finished, true); assert.equal(s.winner, 0);
+});
+test('fura: poniżej zera, 1 i zero bez podwójnej', () => {
+  const at40 = 'T20 T20 T20 M M M T19 S20 S4 M M M '; // 301-180-81=40
+  for (const d of ['T20', 'S19 S20', 'S20 S20']) {
+    const s = replay(mk(at40 + d, { start: 301 }));
+    assert.equal(s.scores[0], 40, d); assert.equal(s.turn, 1, d); assert.equal(s.leg.visits.at(-1).bust, true, d);
+  }
+});
+test('fura przerywa kolejkę i oddaje punkty z całej kolejki', () => {
+  const s = replay(mk('T20 T20 T20 M M M S20 S20 T20 M M M S1 T20', { start: 301 }));
+  assert.equal(s.scores[0], 21); assert.equal(s.turn, 1);
+});
+test('koniec dowolny: 1 zostaje w grze, zero dowolną lotką wygrywa', () => {
+  const pre = T + M + 'T20 T20 M ' + M; // 301-180-120=1
+  const c = { start: 301, doubleOut: false };
+  assert.equal(replay(mk(pre, c)).scores[0], 1);
+  assert.equal(replay(mk(pre + 'S1', c)).finished, true);
+  assert.equal(replay(mk(pre + 'S2', c)).scores[0], 1);
+});
+test('środek (50) kończy lega jako podwójna, 25 nie', () => {
+  const pre = T + M + 'T19 S14 M ' + M; // 301-180-71=50
+  assert.equal(replay(mk(pre + 'D25', { start: 301 })).finished, true);
+  assert.equal(replay(mk(pre + 'S25 S25', { start: 301 })).scores[0], 50);
+});
+test('start od podwójnej', () => {
+  const s = replay(mk('T20 D10 S5', { doubleIn: true }));
+  assert.equal(s.scores[0], 476);
+  assert.equal(replay(mk(T, { doubleIn: true })).scores[0], 501);
+});
+const WIN = 'T20 T20 T20 T20 S11 D25 '; // 301 w 6 lotkach, 1 gracz
+test('legi na zmianę, sety i zerowanie legów', () => {
+  const c = { start: 301, mode: 'sets', legs: 2, sets: 2 };
+  let s = replay(mk(WIN.slice(0, 12) + M + WIN.slice(12), c));
+  assert.equal(s.justWonLeg, true); assert.equal(s.turn, 1); assert.deepEqual(s.legsWon, [1, 0]);
+  s = replay(mk(WIN.slice(0, 12) + M + WIN.slice(12) + M + WIN.slice(0, 12) + M + WIN.slice(12), c));
+  assert.deepEqual(s.setsWon, [1, 0]); assert.deepEqual(s.legsWon, [0, 0]);
+  assert.equal(s.turn, 1, 'drugi set zaczyna drugi gracz'); assert.equal(s.finished, false);
+});
+test('cofnięcie ostatniej lotki przywraca poprzedni stan także po legu', () => {
+  const m = mk(WIN, { start: 301, legs: 2 }, 1);
+  m.darts.pop();
+  const s = replay(m); assert.equal(s.scores[0], 50); assert.equal(s.visit.darts.length, 2);
+});
+test('podpowiedzi zamknięć: poprawne dla każdego wyniku, brak dla niemożliwych', () => {
+  const none = [];
+  for (let r = 2; r <= 180; r++) {
+    const c = checkout(r, 3);
+    if (!c) { none.push(r); continue; }
+    assert.equal(c.reduce((a, d) => a + points(d), 0), r); assert.ok(isDouble(c.at(-1))); assert.ok(c.every(isValidDart));
+  }
+  assert.deepEqual(none.filter(r => r <= 170), [159, 162, 163, 165, 166, 168, 169]);
+  assert.equal(none.filter(r => r > 170).length, 10);
+  assert.deepEqual(checkout(40, 1), ['D20']); assert.equal(checkout(41, 1), null);
+  assert.equal(checkout(1, 3), null); assert.deepEqual(checkout(1, 3, false), ['S1']);
+});
+test('średnie: pierwsze 3 kolejki i wszystkie, fura jako zero', () => {
+  const m = mk('S20 S20 S5 S20 S5 S1 S20 S20 S20 S5 S5 S5 S20', {}, 1); // 45, 26, 60, 15 i kolejka w toku
+  const r = compute([{ match: m, p: 0 }]);
+  assert.ok(Math.abs(r.firstAvg - 131 / 3) < 1e-9); assert.equal(r.avg, 146 / 4); assert.equal(r.visits, 4);
+});
+test('podwójne: próby, trafienia i najlepsza podwójna', () => {
+  // zostaje 40: 5 pudeł, potem D20
+  const m = mk(T + 'T19 S20 S4 ' + M + 'M M D20', { start: 301 }, 1);
+  const r = compute([{ match: m, p: 0 }]);
+  assert.equal(r.attempts, 6); assert.equal(r.doubleHits, 1); assert.equal(r.bestDouble.target, 20);
+  assert.equal(r.highCheckout, 40); assert.equal(r.variants[0].best, 12); assert.equal(r.chancePct, 100);
+  const off = compute([{ match: { ...m, cfg: { ...m.cfg, doubleOut: false } }, p: 0 }]);
+  assert.equal(off.attempts, 0);
+});
+test('przy 50 próba liczy się tylko po trafieniu w bull', () => {
+  const pre = T + 'T19 S14 M ';
+  assert.equal(compute([{ match: mk(pre + 'S10', { start: 301 }, 1), p: 0 }]).attempts, 0);
+  assert.equal(compute([{ match: mk(pre + 'S25 M M', { start: 301 }, 1), p: 0 }]).attempts, 1);
+});
+test('ostatnie 3 lotki: krocząco, osobno dla gracza, fura i start od podwójnej jako 0', () => {
+  assert.equal(lastThree(mk('S20 S5'), 0), null);
+  assert.equal(lastThree(mk('S20 S5 S1 T20 T20 T20 S10'), 0), 16);
+  assert.equal(lastThree(mk('S20 S5 S1 T20 T20 T20 S10'), 1), 180);
+  assert.equal(lastThree(mk('T20 D10 S5', { doubleIn: true }), 0), 25);
+  assert.equal(lastThree(mk(T + 'T20 T20 S20', { start: 301 }, 1), 0), 20); // dwie lotki fury i 20
+});
+test('czyszczenie gracza nie rusza statystyk pozostałych', () => {
+  const m = mk('S20 S5 S1 T20 T20 T20'), solo = mk('S1 S1 S1', {}, 1);
+  const h = forget([m, solo], 'p0');
+  assert.equal(h.length, 1); assert.deepEqual(h[0].players.map(p => p.id), [null, 'p1']);
+  assert.equal(compute([{ match: h[0], p: 1 }]).avg, 180); assert.equal(m.players[0].id, 'p0');
+});
+test('rozkład kolejek i średnia według numeru kolejki', () => {
+  const r = compute([{ match: mk('S20 S20 S5 S20 S5 S1 T20 T20 T20', {}, 1), p: 0 }]);
+  assert.deepEqual(r.spread.map(x => x.n), [0, 1, 1, 0, 0, 1]);
+  assert.deepEqual(r.byVisit.map(x => x.avg), [45, 26, 180]); assert.equal(r.regions.S20, 3);
+});
+test('tarcza: punkt dotknięcia daje właściwe pole', async () => {
+  const { dartAt, ORDER } = await import('../docs/dartboard.js');
+  assert.equal(dartAt(0, 0), 'D25'); assert.equal(dartAt(0, 25), 'S25'); assert.equal(dartAt(0, -151), null);
+  ORDER.forEach((n, i) => { for (const off of [-8.5, 0, 8.5]) for (const [r, m] of [[45, 'S'], [76, 'T'], [105, 'S'], [135, 'D']]) {
+    const a = ((i * 18 + off) * Math.PI) / 180;
+    assert.equal(dartAt(r * Math.sin(a), -r * Math.cos(a)), m + n);
+  } });
+  assert.equal(dartAt(76, 0), 'T6'); assert.equal(dartAt(0, 76), 'T3'); assert.equal(dartAt(-76, 0), 'T11');
+});

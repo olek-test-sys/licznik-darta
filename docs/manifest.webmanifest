@@ -1,0 +1,5 @@
+{ "name": "Licznik darta", "short_name": "Dart", "lang": "pl", "start_url": "./", "scope": "./", "display": "standalone", "orientation": "portrait",
+  "background_color": "#12130f", "theme_color": "#12130f",
+  "icons": [ { "src": "icons/192.png", "sizes": "192x192", "type": "image/png" },
+             { "src": "icons/512.png", "sizes": "512x512", "type": "image/png" },
+             { "src": "icons/512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" } ] }

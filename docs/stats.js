@@ -1,0 +1,97 @@
+import { replay, sector } from './engine.js';
+
+export const MIN_ATTEMPTS = 5; // tyle prób, by podwójna mogła zostać "najlepszą"
+
+// Średnia na kolejkę = punkty / lotki * 3. Fura to 0 punktów i pełna kolejka (3 lotki).
+const visitDarts = v => (v.bust ? 3 : v.darts.length);
+const average = vs => {
+  const darts = vs.reduce((a, v) => a + visitDarts(v), 0);
+  return darts ? (vs.reduce((a, v) => a + v.scored, 0) / darts) * 3 : null;
+};
+const mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+const pct = (a, b) => (b ? (a / b) * 100 : null);
+
+// Suma 3 ostatnich lotek gracza w tym meczu (lotki z fury to 0), null przed trzecią lotką.
+export function lastThree(match, p, st = replay(match)) {
+  const pts = st.legs.flatMap(l => l.visits).filter(v => v.p === p).flatMap(v => v.pts);
+  if (st.visit?.p === p) pts.push(...st.visit.pts);
+  return pts.length < 3 ? null : pts.slice(-3).reduce((a, b) => a + b, 0);
+}
+
+// Usuwa gracza ze statystyk: w meczach z innymi zostaje jako osoba bez profilu, żeby nie ruszać ich wyników.
+export function forget(history, id) {
+  return history.map(m => ({ ...m, players: m.players.map(p => (p.id === id ? { ...p, id: null } : p)) })).filter(m => m.players.some(p => p.id));
+}
+
+// picks: [{ match, p }] - mecz i pozycja gracza w tym meczu
+export function compute(picks) {
+  const visits = [], first = [], doubles = new Map(), variants = new Map(), trend = [];
+  const hits = { S: 0, D: 0, T: 0, M: 0 }, sectors = new Map();
+  const regions = {}, byVisit = [];
+  let matches = 0, matchesWon = 0, legs = 0, legsWon = 0, highCheckout = null;
+  let chances = 0, chancesWon = 0;
+
+  for (const { match, p } of picks) {
+    const st = replay(match), mine = [], mineFirst = [];
+    if (st.finished && match.players.length > 1) { matches++; if (st.winner === p) matchesWon++; }
+    for (const leg of st.legs) {
+      const vs = leg.visits.filter(v => v.p === p);
+      mine.push(...vs);
+      mineFirst.push(...vs.slice(0, 3));
+      vs.forEach((v, i) => (byVisit[Math.min(i, 10)] ??= []).push(v));
+      if (leg.winner !== null) {
+        legs++;
+        if (match.cfg.doubleOut && vs.some(v => v.attempts.length)) { chances++; if (leg.winner === p) chancesWon++; }
+      }
+      if (leg.winner === p) {
+        legsWon++;
+        const key = `${match.cfg.start}${match.cfg.doubleIn ? ', start od podwójnej' : ''}${match.cfg.doubleOut ? '' : ', koniec dowolny'}`;
+        if (!variants.has(key)) variants.set(key, []);
+        variants.get(key).push(vs.reduce((a, v) => a + v.darts.length, 0));
+        const last = vs.at(-1);
+        if (match.cfg.doubleOut) highCheckout = Math.max(highCheckout ?? 0, last.before);
+      }
+    }
+    visits.push(...mine);
+    first.push(...mineFirst);
+    if (mine.length) trend.push({ date: match.startedAt, avg: average(mine), first: average(mineFirst) });
+  }
+
+  for (const v of visits) {
+    for (const d of v.darts) {
+      hits[d[0]]++;
+      regions[d] = (regions[d] || 0) + 1;
+      if (d !== 'M') sectors.set(sector(d), (sectors.get(sector(d)) || 0) + 1);
+    }
+    for (const a of v.attempts) {
+      const x = doubles.get(a.target) || { target: a.target, attempts: 0, hits: 0 };
+      x.attempts++; if (a.hit) x.hits++;
+      doubles.set(a.target, x);
+    }
+  }
+  const dbl = [...doubles.values()].map(x => ({ ...x, pct: pct(x.hits, x.attempts) }))
+    .sort((a, b) => b.pct - a.pct || b.attempts - a.attempts);
+  const attempts = dbl.reduce((a, x) => a + x.attempts, 0);
+  const dHits = dbl.reduce((a, x) => a + x.hits, 0);
+  const darts = visits.reduce((a, v) => a + v.darts.length, 0);
+  const atLeast = n => visits.filter(v => v.scored >= n).length;
+
+  return {
+    visits: visits.length, darts,
+    firstAvg: average(first), avg: average(visits),
+    doubles: dbl, attempts, doubleHits: dHits, doublePct: pct(dHits, attempts),
+    dartsPerDouble: dHits ? attempts / dHits : null,
+    bestDouble: dbl.find(x => x.attempts >= MIN_ATTEMPTS && x.hits > 0) ?? null,
+    chances, chancesWon, chancePct: pct(chancesWon, chances),
+    matches, matchesWon, legs, legsWon, highCheckout,
+    bestVisit: visits.length ? Math.max(...visits.map(v => v.scored)) : null,
+    bustPct: pct(visits.filter(v => v.bust).length, visits.length),
+    bands: [60, 80, 100, 140, 180].map(n => [n === 180 ? '180' : n + '+', atLeast(n)]),
+    treblePct: pct(hits.T, darts), missPct: pct(hits.M, darts),
+    topSectors: [...sectors].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([s, n]) => ({ sector: s, pct: pct(n, darts) })),
+    variants: [...variants].map(([name, a]) => ({ name, won: a.length, best: Math.min(...a), avg: mean(a) })),
+    trend, regions,
+    byVisit: byVisit.map(vs => ({ avg: average(vs), n: vs.length })),
+    spread: [0, 20, 40, 60, 80, 100].map(lo => ({ name: lo === 100 ? '100+' : `${lo}–${lo + 19}`, n: visits.filter(v => v.scored >= lo && (lo === 100 || v.scored < lo + 20)).length })),
+  };
+}

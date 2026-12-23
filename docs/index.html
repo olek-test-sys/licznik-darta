@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#12130f">
+<title>Licznik darta</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/192.png">
+<link rel="stylesheet" href="themes.css">
+<link rel="stylesheet" href="style.css">
+<script>try { document.documentElement.dataset.theme = JSON.parse(localStorage.getItem('dart.theme')) || 'klasyczny'; } catch { document.documentElement.dataset.theme = 'klasyczny'; }</script>
+</head>
+<body>
+<main id="app"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="aim" aria-hidden="true"></div>
+<dialog id="dlg"></dialog>
+<input type="file" id="file" accept="application/json,.json" hidden>
+<script type="module" src="main.js"></script>
+</body>
+</html>
