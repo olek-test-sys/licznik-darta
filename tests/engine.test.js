@@ -109,8 +109,8 @@ test('rozkład kolejek i średnia według numeru kolejki', () => {
 });
 test('tarcza: punkt dotknięcia daje właściwe pole', async () => {
   const { dartAt, ORDER } = await import('../docs/dartboard.js');
-  assert.equal(dartAt(0, 0), 'D25'); assert.equal(dartAt(0, 25), 'S25'); assert.equal(dartAt(0, -151), null);
-  ORDER.forEach((n, i) => { for (const off of [-8.5, 0, 8.5]) for (const [r, m] of [[45, 'S'], [76, 'T'], [105, 'S'], [135, 'D']]) {
+  assert.equal(dartAt(0, 0), 'D25'); assert.equal(dartAt(0, 30), 'S25'); assert.equal(dartAt(0, -151), null);
+  ORDER.forEach((n, i) => { for (const off of [-8.5, 0, 8.5]) for (const [r, m] of [[45, 'T'], [76, 'T'], [84, 'S'], [105, 'S'], [118, 'D'], [148, 'D']]) {
     const a = ((i * 18 + off) * Math.PI) / 180;
     assert.equal(dartAt(r * Math.sin(a), -r * Math.cos(a)), m + n);
   } });
