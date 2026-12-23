@@ -1,6 +1,9 @@
 import { replay, checkout, label, isValidDart } from './engine.js';
 import { compute, lastThree, forget, MIN_ATTEMPTS } from './stats.js';
 import { dartAt, inputBoard } from './dartboard.js';
+import { botDart } from './bot.js';
+import { canSpeak, say, call, GAME_SHOT } from './voice.js';
+import { TARGETS, ROUND, drillTarget, drillDone, drillStats, okDrill } from './training.js';
 import { num, perc } from './format.js';
 import { trendChart, columns, board } from './charts.js';
 
@@ -20,13 +23,24 @@ const save = (k, v) => {
 let players = load('players', [{ id: 'ja', name: 'Ja' }, { id: 'ja2', name: 'Ja 2' }]);
 let history = load('history', []);
 let current = load('current', null);
+let training = load('training', []);
+let drill = load('drill', null);
+let voice = load('voice', false);
+let drillSetup = { player: null, mode: 'all', target: 20 }, shown = 30;
 let setup = load('setup', { start: 501, doubleIn: false, doubleOut: true, mode: 'legs', legs: 3, sets: 2, seats: ['ja', 'ja2'] });
-let filter = { player: setup.seats.find(s => s !== 'guest') ?? 'ja', start: 0, last: 0 };
+let filter = { player: setup.seats.find(s => players.some(p => p.id === s)) ?? players[0]?.id, start: 0, last: 0 };
 let mod = 'S', renaming = null;
 let input = load('input', 'keys'); // 'keys' albo 'board'
 
 const nameOf = pl => players.find(x => x.id === pl.id)?.name ?? pl.name;
-const seatNames = seats => { let g = 0; const many = seats.filter(s => s === 'guest').length > 1; return seats.map(s => (s === 'guest' ? (many ? `Gość ${++g}` : 'Gość') : players.find(p => p.id === s)?.name)); };
+const isBot = s => s.startsWith('bot:');
+// Poziom bota 'na moim poziomie': średnia pierwszego gracza z profilem z 10 ostatnich meczów
+function myLevel(seats) {
+  const id = seats.find(s => players.some(p => p.id === s));
+  const avg = compute(history.filter(m => m.players.some(p => p.id === id)).slice(-10).map(match => ({ match, p: match.players.findIndex(p => p.id === id) }))).avg;
+  return avg === null ? 30 : Math.round(Math.min(85, Math.max(15, avg)));
+}
+const seatNames = seats => { let g = 0; const many = seats.filter(s => s === 'guest').length > 1; return seats.map(s => (isBot(s) ? (s === 'bot:auto' ? 'Bot na moim poziomie' : `Bot ${s.slice(4)}`) : s === 'guest' ? (many ? `Gość ${++g}` : 'Gość') : players.find(p => p.id === s)?.name)); };
 
 // ---------- okienka ----------
 let toastTimer;
@@ -47,6 +61,8 @@ function applyTheme() {
   document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
 }
 
+const nav = on => `<nav class="tabs" aria-label="Ekrany">${[['home', 'Mecz'], ['training', 'Trening'], ['stats', 'Statystyki'], ['history', 'Historia']].map(([a, t]) => `<button data-act="${a}" ${a === on ? 'aria-current="page"' : ''}>${t}</button>`).join('')}</nav>`;
+
 // ---------- nowy mecz ----------
 function viewHome() {
   const s = setup, names = seatNames(s.seats);
@@ -54,13 +70,14 @@ function viewHome() {
   const sw = (key, title, note) => `<div class="row"><span>${title}<small>${note}</small></span><button class="switch" role="switch" aria-label="${title}" aria-checked="${s[key]}" data-act="toggle" data-k="${key}"></button></div>`;
   const step = (key, title) => `<div class="row"><span>${title}</span><span class="stepper"><button data-act="step" data-k="${key}" data-v="-1" aria-label="Mniej" ${s[key] <= 1 ? 'disabled' : ''}>−</button><b>${s[key]}</b><button data-act="step" data-k="${key}" data-v="1" aria-label="Więcej" ${s[key] >= 15 ? 'disabled' : ''}>+</button></span></div>`;
   app.innerHTML = `<div class="page">
-    <div class="top"><h1>Nowy mecz</h1><button data-act="stats">Statystyki</button></div>
+    ${nav('home')}<h1>Nowy mecz</h1>
     <section>${seg('start', [[301, '301'], [501, '501']], 'big')}</section>
-    <section><h2>Gracze</h2><div class="rows">${names.map((n, i) => `<div class="row"><span>${esc(n)}${i === 0 && names.length > 1 ? '<small>zaczyna</small>' : ''}</span><span class="stepper">${s.seats[i] === 'guest' ? '' : `<button class="plain" data-act="rename" data-v="${esc(s.seats[i])}" aria-label="Zmień nazwę: ${esc(n)}">✎</button>`}${i ? `<button class="plain" data-act="seatUp" data-v="${i}" aria-label="Przesuń wyżej: ${esc(n)}">↑</button>` : ''}${names.length > 1 ? `<button class="plain" data-act="seatDel" data-v="${i}" aria-label="Usuń z meczu: ${esc(n)}">×</button>` : ''}</span></div>`).join('')}
+    <section><h2>Gracze</h2><div class="rows">${names.map((n, i) => `<div class="row"><span>${esc(n)}${i === 0 && names.length > 1 ? '<small>zaczyna</small>' : ''}</span><span class="stepper">${!players.some(p => p.id === s.seats[i]) ? '' : `<button class="plain" data-act="rename" data-v="${esc(s.seats[i])}" aria-label="Zmień nazwę: ${esc(n)}">✎</button>`}${i ? `<button class="plain" data-act="seatUp" data-v="${i}" aria-label="Przesuń wyżej: ${esc(n)}">↑</button>` : ''}${s.seats.some((x, j) => j !== i && !isBot(x)) ? `<button class="plain" data-act="seatDel" data-v="${i}" aria-label="Usuń z meczu: ${esc(n)}">×</button>` : ''}</span></div>`).join('')}
       ${names.length < 4 ? '<button class="row plain" style="border-radius:0" data-act="seatAdd">+ Dodaj gracza</button>' : ''}</div></section>
     <section><h2>Długość meczu</h2><div class="stack">${seg('mode', [['legs', 'Legi'], ['sets', 'Sety']])}
       <div class="rows">${s.mode === 'sets' ? step('sets', 'Do ilu wygranych setów') + step('legs', 'Ile legów wygrywa set') : step('legs', 'Do ilu wygranych legów')}</div></div></section>
     <section><h2>Zasady</h2><div class="rows">${sw('doubleOut', 'Kończenie na podwójnej', s.doubleOut ? 'ostatnia lotka musi trafić w podwójną lub 50' : 'leg kończy dowolna lotka, bez statystyk podwójnych')}${sw('doubleIn', 'Start od podwójnej', s.doubleIn ? 'punkty liczą się od pierwszej podwójnej' : 'punkty liczą się od pierwszej lotki')}</div></section>
+    ${canSpeak ? `<section><h2>Dźwięk</h2><div class="rows"><div class="row"><span>Sędzia<small>po każdej kolejce czyta wynik po angielsku</small></span><button class="switch" role="switch" aria-label="Sędzia" aria-checked="${voice}" data-act="voice"></button></div></div></section>` : ''}
     <section><h2>Wygląd</h2><div class="looks">${THEMES.map(([id, name]) => `<button data-act="theme" data-v="${id}" aria-pressed="${document.documentElement.dataset.theme === id}"><span class="mini" data-theme="${id}" aria-hidden="true"><b>501</b><i><u></u><u></u><u></u><u></u></i></span>${name}</button>`).join('')}</div></section>
     <div class="sticky">${current ? `<button class="primary go" data-act="resume">Dokończ mecz ${current.cfg.start}</button>` : ''}<button class="${current ? '' : 'primary go'}" data-act="start">${current ? 'Nowy mecz' : 'Rozpocznij mecz'}</button></div></div>`;
 }
@@ -93,10 +110,12 @@ function drawGame() {
       <div class="mid"><div class="rem">${st.scores[p]}</div><div class="hint">${hint}</div></div>
       <div class="slots">${[0, 1, 2].map(i => `<span class="${v.darts[i] ? 'in' : ''}">${v.darts[i] ? label(v.darts[i]) : ''}</span>`).join('')}<span class="sum">${v.darts.length ? '= ' + (v.before - st.scores[p]) : ''}</span></div>
       <div class="live"><span>Ostatnie 3 lotki <b>${lastThree(m, p, st) ?? '–'}</b></span><span>Średnia meczu <b>${num(mine.avg)}</b></span></div></div>`;
-  const keys = $('#keys');
-  keys.querySelector('.undo').disabled = !m.darts.length;
+  const keys = $('#keys'), botTurn = !st.finished && isBotPlayer(m.players[p]);
+  keys.classList.toggle('wait', botTurn);
+  scheduleBot();
+  keys.querySelector('.undo').disabled = !humanThrew(m, st);
   if (input === 'board') return st;
-  keys.className = 'pad ' + mod;
+  keys.className = `pad ${mod}${botTurn ? ' wait' : ''}`;
   keys.querySelectorAll('[data-act=mod]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === mod));
   keys.querySelectorAll('.n').forEach(b => { b.textContent = (mod === 'S' ? '' : mod) + b.dataset.n; });
   keys.querySelector('[data-n="25"]').disabled = mod !== 'S';
@@ -104,21 +123,50 @@ function drawGame() {
   return st;
 }
 const hit = n => throwDart(n === 0 ? 'M' : n === 50 ? 'D25' : n === 25 ? 'S25' : mod + n);
-function throwDart(d) {
+// ---------- bot ----------
+const isBotPlayer = p => Number.isFinite(p.bot);
+const humanThrew = (m, st) => [...st.legs.flatMap(l => l.visits), ...(st.visit ? [st.visit] : [])].some(v => v.darts.length && !isBotPlayer(m.players[v.p]));
+let botTimer;
+function scheduleBot() {
+  clearTimeout(botTimer);
+  botTimer = setTimeout(() => {
+    if (!current || location.hash !== '#gra' || dlg.open || document.hidden) return;
+    const st = replay(current), pl = current.players[st.turn];
+    if (!st.finished && isBotPlayer(pl)) throwDart(botDart(st, current.cfg, pl.bot), true);
+  }, 850);
+}
+dlg.addEventListener('close', () => { if (current && location.hash === '#gra') scheduleBot(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && current && location.hash === '#gra') scheduleBot(); });
+// Cofnięcie usuwa rzuty bota aż do ostatniej lotki człowieka włącznie.
+function undoDart() {
+  while (current.darts.length) {
+    current.darts.pop();
+    if (!isBotPlayer(current.players[replay(current).turn])) break;
+  }
+}
+
+function throwDart(d, byBot = false) {
   if (replay(current).finished) return showWin(replay(current));
+  if (!byBot && isBotPlayer(current.players[replay(current).turn])) return;
   const before = replay(current), player = before.turn;
   current.darts.push(d); save('current', current); mod = 'S';
-  navigator.vibrate?.(12);
+  if (!byBot) navigator.vibrate?.(12);
   const st = drawGame();
-  if (st.justWonLeg) return showWin(st);
+  if (st.justWonLeg) {
+    if (voice) say(GAME_SHOT);
+    return showWin(st);
+  }
   const v = st.leg.visits.at(-1);
-  if (st.visit.darts.length === 0 && v?.p === player) toast(v.bust ? 'Fura!' : v.scored, v.bust ? 'bust' : '');
+  if (st.visit.darts.length === 0 && v?.p === player) {
+    toast(v.bust ? 'Fura!' : v.scored, v.bust ? 'bust' : '');
+    if (voice) say(call(v.scored));
+  }
 }
-function summary(m) {
+function summary(m, live = true) {
   const all = m.players.map((_, p) => compute([{ match: m, p }]));
   const row = (t, f) => `<tr><td>${t}</td>${all.map(s => `<td>${f(s)}</td>`).join('')}</tr>`;
   return `<table><thead><tr><th></th>${m.players.map(p => `<th>${esc(nameOf(p))}</th>`).join('')}</tr></thead><tbody>
-    ${`<tr><td>Ostatnie 3 lotki</td>${m.players.map((_, p) => `<td>${lastThree(m, p) ?? '–'}</td>`).join('')}</tr>`}${row('Pierwsze 3 kolejki', s => num(s.firstAvg))}${row('Wszystkie kolejki', s => num(s.avg))}${m.cfg.doubleOut ? row('Podwójne', s => (s.attempts ? `${s.doubleHits}/${s.attempts}` : '–')) : ''}${row('Najlepsza kolejka', s => s.bestVisit ?? '–')}</tbody></table>`;
+    ${live ? `<tr><td>Ostatnie 3 lotki</td>${m.players.map((_, p) => `<td>${lastThree(m, p) ?? '–'}</td>`).join('')}</tr>` : ''}${row('Pierwsze 3 kolejki', s => num(s.firstAvg))}${row('Wszystkie kolejki', s => num(s.avg))}${m.cfg.doubleOut ? row('Podwójne', s => (s.attempts ? `${s.doubleHits}/${s.attempts}` : '–')) : ''}${row('Najlepsza kolejka', s => s.bestVisit ?? '–')}</tbody></table>`;
 }
 function showWin(st) {
   const leg = st.legs.filter(l => l.winner !== null).at(-1), w = leg.winner;
@@ -136,7 +184,8 @@ function archive() {
 }
 function startMatch() {
   const names = seatNames(setup.seats), { seats, ...cfg } = setup;
-  current = { id: uid(), startedAt: Date.now(), cfg, darts: [], players: seats.map((id, i) => ({ id: id === 'guest' ? null : id, name: names[i] })) };
+  const seat = (id, i) => { if (!isBot(id)) return { id: id === 'guest' ? null : id, name: names[i] }; const bot = id === 'bot:auto' ? myLevel(seats) : Number(id.slice(4)); return { id: null, name: `Bot ${bot}`, bot }; };
+  current = { id: uid(), startedAt: Date.now(), cfg, darts: [], players: seats.map(seat) };
   save('current', current); navigator.storage?.persist?.();
   go('gra');
 }
@@ -171,7 +220,7 @@ function viewStats() {
     <section><h2>Punktowanie</h2><div class="rows">${kv('Najlepsza kolejka', s.bestVisit)}${s.bands.map(([k, n]) => kv(`Kolejki ${k}`, n)).join('')}</div></section>
     <section><h2>Celność</h2><div class="rows">${kv('Najczęściej trafiane pola', s.topSectors.map(x => `${x.sector}: ${perc(x.pct)}`).join(', ') || '–')}${kv('Lotki w potrójnych', perc(s.treblePct))}${kv('Pudła', perc(s.missPct))}${kv('Kolejki z furą', perc(s.bustPct))}</div></section>
     <section><h2>Bilans</h2><div class="rows">${kv('Wygrane mecze', `${s.matchesWon} z ${s.matches}`, 'dokończone, z co najmniej dwoma graczami')}${kv('Wygrane legi', `${s.legsWon} z ${s.legs}`)}${kv('Rzucone lotki', s.darts.toLocaleString('pl-PL'))}</div></section>`;
-  app.innerHTML = `<div class="page"><div class="top"><h1>Statystyki</h1><button data-act="home">Nowy mecz</button></div>
+  app.innerHTML = `<div class="page">${nav('stats')}<h1>Statystyki</h1>
     <div class="stack"><div class="chips">${players.map(p => chip('player', p.id, p.name)).join('')}</div>
     <div class="seg">${chip('start', 0, 'Wszystkie')}${chip('start', 501, '501')}${chip('start', 301, '301')}</div>
     <div class="seg">${chip('last', 0, 'Cała historia')}${chip('last', 10, 'Ostatnie 10 meczów')}</div></div>
@@ -179,8 +228,68 @@ function viewStats() {
     <section><h2>Dane</h2><div class="stack"><button data-act="rename">Zmień nazwę gracza</button>${players.length > 1 ? `<button data-act="delPlayer">Usuń gracza: ${esc(players.find(p => p.id === filter.player).name)}</button>` : ''}<button data-act="export">Zapisz kopię danych</button><button data-act="import">Wczytaj kopię danych</button><button class="danger" data-act="clear">Wyczyść statystyki</button></div>
     <p class="note" style="margin-top:10px">Wyniki są tylko w tym telefonie. Zapisz kopię, zanim go zmienisz lub wyczyścisz dane przeglądarki.</p></section></div>`;
 }
+// ---------- historia meczów ----------
+const when = t => new Date(t).toLocaleString('pl-PL', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const result = (m, st, i) => (m.cfg.mode === 'sets' ? st.setsWon[i] : st.legs.filter(l => l.winner === i).length);
+function viewHistory() {
+  const list = [...history].reverse();
+  app.innerHTML = `<div class="page">${nav('history')}<h1>Historia meczów</h1>${!list.length ? '<p class="note">Zakończone mecze pojawią się tutaj.</p>' : `<div class="stack">${list.slice(0, shown).map(m => {
+    const st = replay(m);
+    return `<button class="match" data-act="openMatch" data-v="${esc(m.id)}"><span class="note">${when(m.startedAt)}, ${m.cfg.start}${st.finished ? '' : ', niedokończony'}</span>${m.players.map((p, i) => `<span class="mrow ${st.winner === i ? 'win' : ''}"><span>${esc(nameOf(p))}</span><small>śr. ${num(compute([{ match: m, p: i }]).avg)}</small><b>${result(m, st, i)}</b></span>`).join('')}</button>`;
+  }).join('')}${list.length > shown ? '<button data-act="more">Pokaż starsze</button>' : ''}</div>`}</div>`;
+}
+function viewMatch(id) {
+  const m = history.find(x => x.id === id);
+  if (!m) return go('historia');
+  const st = replay(m), c = m.cfg, legs = st.legs.filter(l => l.visits.length);
+  const cell = v => (v ? `<td title="${v.darts.map(label).join(', ')}">${v.bust ? 'fura' : v.scored}<small>${v.darts.map(d => (d === 'M' ? '0' : label(d))).join(' ')}</small></td><td>${v.after}</td>` : '<td></td><td></td>');
+  app.innerHTML = `<div class="page">${nav('history')}<div><h1>${st.finished ? `Wygrywa ${esc(nameOf(m.players[st.winner]))}` : 'Mecz niedokończony'}</h1>
+    <p class="note">${when(m.startedAt)}, ${c.start}, ${c.mode === 'sets' ? `wygrane sety: ${c.sets}, wygrane legi w secie: ${c.legs}` : `do ${c.legs === 1 ? '1 wygranego lega' : `${c.legs} wygranych legów`}`}, ${c.doubleOut ? 'koniec na podwójnej' : 'koniec dowolny'}${c.doubleIn ? ', start od podwójnej' : ''}</p>${summary(m, false)}</div>
+    <section><h2>Legi</h2><div class="stack">${legs.map((l, i) => {
+      const by = m.players.map((_, p) => l.visits.filter(v => v.p === p)), n = Math.max(...by.map(x => x.length));
+      return `<details><summary><span>${c.mode === 'sets' ? `Set ${l.set + 1}, leg ${l.leg + 1}` : `Leg ${i + 1}`}</span><span class="note">${l.winner === null ? 'przerwany' : `${esc(nameOf(m.players[l.winner]))}, ${dartsTxt(by[l.winner].reduce((a, v) => a + v.darts.length, 0))}`}</span></summary>
+        <div class="scroll"><table class="visits"><thead><tr><th></th>${m.players.map(p => `<th colspan="2">${esc(nameOf(p))}</th>`).join('')}</tr></thead><tbody>${Array.from({ length: n }, (_, r) => `<tr><td>${r + 1}</td>${by.map(x => cell(x[r])).join('')}</tr>`).join('')}</tbody></table></div></details>`;
+    }).join('')}</div><p class="note" style="margin-top:10px">W tabeli: punkty z kolejki, pod nimi lotki, a obok, ile zostało.</p></section>
+    <div class="stack"><button data-act="history">Wszystkie mecze</button><button class="danger" data-act="delMatch" data-v="${esc(m.id)}">Usuń ten mecz</button></div></div>`;
+}
+
+// ---------- trening podwójnych ----------
+const dName = t => (t === 25 ? '50' : 'D' + t);
+function viewTraining() {
+  const ds = drillSetup;
+  if (!players.some(p => p.id === ds.player)) ds.player = filter.player;
+  const s = drillStats(training, ds.player), rounds = s.rounds.slice(-8);
+  app.innerHTML = `<div class="page">${nav('training')}<div><h1>Trening podwójnych</h1><p class="note">Wyniki treningu są osobno i nie zmieniają statystyk z meczów.</p></div>
+    <div class="stack"><div class="chips">${players.map(p => `<button data-act="drillSet" data-k="player" data-v="${esc(p.id)}" aria-pressed="${ds.player === p.id}">${esc(p.name)}</button>`).join('')}</div>
+      <div class="seg">${[['all', 'Wszystkie po kolei'], ['one', 'Jedno pole']].map(([v, t]) => `<button data-act="drillSet" data-k="mode" data-v="${v}" aria-pressed="${ds.mode === v}">${t}</button>`).join('')}</div>
+      ${ds.mode === 'all' ? '<p class="note">Po 3 lotki na każdą podwójną od D1 do D20 i na środek. Razem 63 lotki.</p>' : `<div class="targets">${TARGETS.map(t => `<button data-act="drillSet" data-k="target" data-v="${t}" aria-pressed="${ds.target === t}">${dName(t)}</button>`).join('')}</div>${s.weakest ? `<p class="note">Najsłabiej idzie Ci ${dName(s.weakest.target)}: ${perc(s.weakest.pct)}.</p>` : ''}`}</div>
+    ${s.attempts ? `<section class="hero"><div class="cream"><b>${perc(s.pct)}</b><small>trafionych podwójnych, ${s.hits} z ${s.attempts}</small></div><div class="cream"><b>${s.best ?? '–'}</b><small>najlepsza pełna runda, trafienia na ${ROUND} lotki</small></div></section>
+    ${rounds.length > 1 ? `<section><h2>Trafienia w kolejnych rundach</h2>${columns(rounds.map(r => { const d = new Date(r.at).toLocaleDateString('pl-PL', { day: 'numeric', month: 'numeric' }); return { name: d, value: r.hits, text: String(r.hits), tip: `${d}: ${r.hits} trafień, ${perc((r.hits / ROUND) * 100)}` }; }), 'data rundy')}</section>` : ''}
+    <section><h2>Każda podwójna osobno</h2>${s.targets.map(d => `<div class="dbl-row"><b>${dName(d.target)}</b><span class="track"><i style="width:${d.pct}%"></i></span><span>${perc(d.pct)} (${d.hits} z ${d.attempts})</span></div>`).join('')}</section>` : ''}
+    <div class="sticky">${drill ? '<button class="primary go" data-act="drillResume">Dokończ trening</button>' : ''}<button class="${drill ? '' : 'primary go'}" data-act="drillStart">${drill ? 'Nowy trening' : 'Rozpocznij trening'}</button></div></div>`;
+}
+function viewDrill() {
+  const d = drill, n = d.hits.length, done = drillDone(d), i = done ? n - 1 : n, from = i - (i % 3), hits = [...d.hits].filter(x => x === '1').length;
+  app.innerHTML = `<div class="game drill"><div class="bar"><button data-act="drillQuit">Zakończ</button><span>${d.mode === 'all' ? `pole ${Math.floor(i / 3) + 1} z ${TARGETS.length}` : dartsTxt(n)}</span><span style="width:80px"></span></div>
+    <div class="now"><div class="who"><span>${esc(players.find(p => p.id === d.player)?.name ?? '')}</span><span>trafione ${hits} z ${n}</span></div>
+      <div class="aimfor">${dName(drillTarget(d, i))}</div>
+      <div class="slots three">${[0, 1, 2].map(k => { const h = d.hits[from + k]; return `<span class="${h ? 'in' : ''}">${h === '1' ? 'Trafiona' : h ? 'Pudło' : ''}</span>`; }).join('')}</div></div>
+    <button class="big dbl" data-act="drillHit" data-v="1">Trafiona</button><button class="big" data-act="drillHit" data-v="0">Pudło</button><button class="undo2" data-act="drillUndo" ${n ? '' : 'disabled'}>Cofnij</button></div>`;
+}
+function endDrill() {
+  const d = drill;
+  if (d.hits.length && !save('training', [...training, d])) return;
+  const before = drillStats(training, d.player);
+  if (d.hits.length) training = [...training, d];
+  drill = null; save('drill', null); go('trening');
+  if (!d.hits.length) return;
+  const hits = [...d.hits].filter(x => x === '1').length, full = drillDone(d), record = full && before.best !== null && hits > before.best;
+  // okienko po przejściu na ekran treningu, bo zmiana ekranu zamyka otwarte
+  setTimeout(() => openDialog(`<h1>${record ? 'Nowy rekord!' : full ? 'Runda ukończona' : 'Trening zapisany'}</h1><p class="note">Trafione podwójne: ${hits} z ${d.hits.length}, czyli ${perc((hits / d.hits.length) * 100)}.${full && before.best !== null ? ` Poprzednia najlepsza runda: ${before.best}.` : ''}</p><div class="stack"><button class="primary go" data-act="close">Dobrze</button></div>`), 60);
+}
+
 function exportData() {
-  const blob = new Blob([JSON.stringify({ app: 'licznik-darta', version: 1, players, history: [...history, ...(current?.darts.length ? [current] : [])] })], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ app: 'licznik-darta', version: 1, players, training, history: [...history, ...(current?.darts.length ? [current] : [])] })], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = `dart-kopia-${new Date().toLocaleDateString('sv')}.json`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
@@ -194,14 +303,16 @@ $('#file').addEventListener('change', async e => {
   let restored = 0;
   try {
     const d = JSON.parse(await f.text());
-    if (d.app !== 'licznik-darta' || !d.history.every(okMatch) || !d.players.every(p => typeof p.id === 'string' && typeof p.name === 'string')) throw 0;
+    if (d.app !== 'licznik-darta' || !d.history.every(okMatch) || !d.players.every(p => typeof p.id === 'string' && typeof p.name === 'string') || !(d.training ?? []).every(okDrill)) throw 0;
     const known = new Set([...history.map(m => m.id), current?.id]);
     const added = d.history.filter(m => !known.has(m.id));
     // mecz już znany bierzemy z kopii tylko wtedy, gdy przywraca wyczyszczonego gracza
     const ids = m => m.players.filter(p => p.id).length;
     const kept = history.map(m => { const c = d.history.find(x => x.id === m.id); if (c && ids(c) > ids(m)) { restored++; return c; } return m; });
     const merged = [...kept, ...added].sort((a, b) => a.startedAt - b.startedAt);
-    if (!save('history', merged)) return;
+    const drills = [...training, ...(d.training ?? []).filter(x => !training.some(t => t.id === x.id))].sort((a, b) => a.at - b.at);
+    if (!save('history', merged) || !save('training', drills)) return;
+    training = drills;
     history = merged;
     // nazwy z kopii wygrywają, bo zwykle wczytuje się ją na nowym telefonie
     players = [...players.map(p => d.players.find(x => x.id === p.id) ?? p), ...d.players.filter(x => !players.some(p => p.id === x.id))].map(({ id, name }) => ({ id, name }));
@@ -214,42 +325,54 @@ const nameForm = (title, act, value = '') => { openDialog(`<form method="dialog"
 const saveSetup = () => { save('setup', setup); viewHome(); };
 const actions = {
   close: () => dlg.close(),
-  home: () => go(''), stats: () => go('statystyki'), resume: () => go('gra'),
+  home: () => go(''), training: () => go('trening'), history: () => { shown = 30; go('historia'); }, stats: () => go('statystyki'), resume: () => go('gra'),
   set: b => { setup[b.k] = b.k === 'start' ? Number(b.v) : b.v; saveSetup(); },
   theme: b => { document.documentElement.dataset.theme = b.v; save('theme', b.v); applyTheme(); const y = scrollY; viewHome(); window.scrollTo(0, y); },
   toggle: b => { setup[b.k] = !setup[b.k]; saveSetup(); },
   step: b => { setup[b.k] = Math.min(15, Math.max(1, setup[b.k] + Number(b.v))); saveSetup(); },
   seatDel: b => { setup.seats.splice(Number(b.v), 1); saveSetup(); },
   seatUp: b => { const i = Number(b.v), s = setup.seats; [s[i - 1], s[i]] = [s[i], s[i - 1]]; saveSetup(); },
-  seatAdd: () => openDialog(`<h1>Dodaj gracza</h1><div class="stack">${players.filter(p => !setup.seats.includes(p.id)).map(p => `<button data-act="seatPick" data-v="${esc(p.id)}">${esc(p.name)}</button>`).join('')}<button data-act="seatPick" data-v="guest">Gość (bez statystyk)</button><button class="primary" data-act="newPlayer">Nowy gracz</button>${cancelBtn}</div>`),
+  seatAdd: () => openDialog(`<h1>Dodaj gracza</h1><div class="stack">${players.filter(p => !setup.seats.includes(p.id)).map(p => `<button data-act="seatPick" data-v="${esc(p.id)}">${esc(p.name)}</button>`).join('')}<button data-act="seatPick" data-v="guest">Gość (bez statystyk)</button><button data-act="botPick">Bot (przeciwnik komputerowy)</button><button class="primary" data-act="newPlayer">Nowy gracz</button>${cancelBtn}</div>`),
   seatPick: b => { setup.seats.push(b.v); dlg.close(); saveSetup(); },
+  botPick: () => openDialog(`<h1>Poziom bota</h1><p class="note">Liczba to średnia punktów na kolejkę. Bot myli pola i pudłuje jak człowiek na tym poziomie.</p><div class="stack"><button class="primary" data-act="seatPick" data-v="bot:auto">Na moim poziomie (teraz ${myLevel(setup.seats)})</button><div class="levels">${[20, 25, 30, 35, 40, 50, 60, 80].map(n => `<button data-act="seatPick" data-v="bot:${n}">${n}</button>`).join('')}</div>${cancelBtn}</div>`),
   newPlayer: () => nameForm('Nowy gracz', 'new'),
   rename: b => { renaming = b.v ?? filter.player; nameForm('Zmień nazwę gracza', 'rename', players.find(p => p.id === renaming)?.name); },
   start: () => (current?.darts.length ? openDialog(`<h1>Masz niedokończony mecz</h1><p class="note">Rozpoczęcie nowego zakończy go. Rzucone kolejki zostaną w statystykach.</p><div class="stack"><button class="primary go" data-act="startNow">Rozpocznij nowy</button>${cancelBtn}</div>`) : actions.startNow()),
   startNow: () => { if (dlg.open) dlg.close(); if (archive()) startMatch(); },
   mod: b => { mod = mod === b.v ? 'S' : b.v; drawGame(); },
   hit: b => hit(Number(b.n)),
-  undo: () => { if (dlg.open) dlg.close(); current.darts.pop(); save('current', current); mod = 'S'; toastEl.className = ''; drawGame(); },
+  undo: () => { if (dlg.open) dlg.close(); undoDart(); save('current', current); mod = 'S'; toastEl.className = ''; drawGame(); },
   input: b => { input = b.v; save('input', input); viewGame(); },
-  matchStats: () => openDialog(`<h1>Ten mecz</h1>${summary(current)}<div class="stack"><button class="primary go" data-act="close">Wróć do gry</button></div>`),
+  matchStats: () => openDialog(`<h1>Ten mecz</h1>${summary(current)}<div class="stack">${canSpeak ? `<button data-act="voice">${voice ? 'Wyłącz' : 'Włącz'} sędziego</button>` : ''}<button class="primary go" data-act="close">Wróć do gry</button></div>`),
+  voice: () => { voice = !voice; save('voice', voice); if (voice) say(call(180)); else speechSynthesis.cancel(); if (location.hash === '#gra') { dlg.close(); toast(voice ? 'Sędzia włączony' : 'Sędzia wyłączony', 'info'); } else { const y = scrollY; viewHome(); window.scrollTo(0, y); } },
   quit: () => openDialog(`<h1>Zakończyć mecz?</h1><div class="stack"><button class="primary go" data-act="pause">Dokończę później</button><button data-act="finish">Zakończ i zachowaj w statystykach</button><button class="danger" data-act="discard">Usuń ten mecz</button><button class="plain" data-act="close">Wróć do gry</button></div>`),
   pause: () => { dlg.close(); go(''); },
   finish: () => { if (archive()) { dlg.close(); go(''); } },
   rematch: () => { const { cfg, players: ps } = current; if (!archive()) return; dlg.close(); current = { id: uid(), startedAt: Date.now(), cfg, darts: [], players: ps }; save('current', current); viewGame(); },
   discard: () => { current = null; save('current', null); dlg.close(); go(''); },
+  openMatch: b => go('mecz-' + b.v), more: () => { shown += 30; const y = scrollY; viewHistory(); window.scrollTo(0, y); },
+  delMatch: b => openDialog(`<h1>Usunąć ten mecz?</h1><p class="note">Zniknie z historii i ze statystyk wszystkich graczy. Tego nie da się cofnąć bez kopii danych.</p><div class="stack"><button class="danger" data-act="delMatchNow" data-v="${esc(b.v)}">Usuń mecz</button>${cancelBtn}</div>`),
+  delMatchNow: b => { const h = history.filter(m => m.id !== b.v); if (!save('history', h)) return; history = h; dlg.close(); go('historia'); },
+  drillSet: b => { drillSetup[b.k] = b.k === 'target' ? Number(b.v) : b.v; const y = scrollY; viewTraining(); window.scrollTo(0, y); },
+  drillStart: () => { if (drill?.hits) { if (!save('training', [...training, drill])) return; training = [...training, drill]; } drill = { id: uid(), player: drillSetup.player, at: Date.now(), mode: drillSetup.mode, target: drillSetup.target, hits: '' }; save('drill', drill); go('rzuty'); },
+  drillResume: () => go('rzuty'),
+  drillHit: b => { drill.hits += b.v; save('drill', drill); navigator.vibrate?.(12); if (drillDone(drill)) endDrill(); else viewDrill(); },
+  drillUndo: () => { drill.hits = drill.hits.slice(0, -1); save('drill', drill); viewDrill(); },
+  drillQuit: () => endDrill(),
   filter: b => { filter[b.k] = b.k === 'player' ? b.v : Number(b.v); viewStats(); },
   delPlayer: () => { const p = players.find(x => x.id === filter.player); openDialog(`<h1>Usunąć gracza ${esc(p.name)}?</h1><p class="note">Zniknie z listy razem ze swoimi statystykami. Wyniki pozostałych graczy się nie zmienią. Tego nie da się cofnąć bez kopii danych.${current?.players.some(x => x.id === p.id) ? ' Trwający mecz możesz dokończyć, ale nie trafi on do statystyk tego gracza.' : ''}</p><div class="stack"><button data-act="export">Najpierw zapisz kopię</button><button class="danger" data-act="delPlayerNow">Usuń gracza</button>${cancelBtn}</div>`); },
   delPlayerNow: () => {
     const id = filter.player, h = forget(history, id);
     if (players.length < 2 || !save('history', h)) return;
-    history = h; players = players.filter(p => p.id !== id); save('players', players);
-    setup.seats = setup.seats.filter(s => s !== id); if (!setup.seats.length) setup.seats = [players[0].id];
+    history = h; training = training.filter(t => t.player !== id); save('training', training); if (drill?.player === id) { drill = null; save('drill', null); }
+    players = players.filter(p => p.id !== id); save('players', players);
+    setup.seats = setup.seats.filter(s => s !== id); if (!setup.seats.some(s => !isBot(s))) setup.seats.unshift(players[0].id);
     save('setup', setup);
     if (current) { current.players = current.players.map(p => (p.id === id ? { id: null, name: nameOf(p) } : p)); save('current', current); }
     filter.player = players[0].id; dlg.close(); viewStats(); window.scrollTo(0, 0); toast('Gracz usunięty', 'info', 2000);
   },
-  clear: () => { const n = esc(players.find(p => p.id === filter.player)?.name ?? ''); openDialog(`<h1>Wyczyścić statystyki?</h1><p class="note">Tego nie da się cofnąć bez kopii danych. Nazwy graczy zostaną${current?.darts.length ? ', trwający mecz też' : ''}.</p><div class="stack"><button data-act="export">Najpierw zapisz kopię</button><button class="danger" data-act="clearNow" data-v="one">Wyczyść tylko: ${n}</button><button class="danger" data-act="clearNow" data-v="all">Wyczyść wszystkich graczy</button>${cancelBtn}</div>`); },
-  clearNow: b => { const h = b.v === 'all' ? [] : forget(history, filter.player); if (!save('history', h)) return; history = h; dlg.close(); viewStats(); window.scrollTo(0, 0); toast('Statystyki wyczyszczone', 'info', 2000); },
+  clear: () => { const n = esc(players.find(p => p.id === filter.player)?.name ?? ''); openDialog(`<h1>Wyczyścić statystyki?</h1><p class="note">Znikną mecze i wyniki treningów. Tego nie da się cofnąć bez kopii danych. Nazwy graczy zostaną${current?.darts.length ? ', trwający mecz też' : ''}.</p><div class="stack"><button data-act="export">Najpierw zapisz kopię</button><button class="danger" data-act="clearNow" data-v="one">Wyczyść tylko: ${n}</button><button class="danger" data-act="clearNow" data-v="all">Wyczyść wszystkich graczy</button>${cancelBtn}</div>`); },
+  clearNow: b => { const h = b.v === 'all' ? [] : forget(history, filter.player); if (!save('history', h)) return; history = h; training = b.v === 'all' ? [] : training.filter(t => t.player !== filter.player); save('training', training); dlg.close(); viewStats(); window.scrollTo(0, 0); toast('Statystyki wyczyszczone', 'info', 2000); },
   export: exportData, import: () => $('#file').click(),
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) actions[b.dataset.act](b.dataset); });
@@ -303,7 +426,7 @@ for (const type of ['pointerover', 'click', 'focusin']) document.addEventListene
 function go(h) { if (location.hash.slice(1) === h) render(); else location.hash = h; }
 let lock = null;
 async function keepAwake() {
-  const inGame = location.hash === '#gra' && current;
+  const inGame = (location.hash === '#gra' && current) || (location.hash === '#rzuty' && drill);
   try {
     if (inGame && document.visibilityState === 'visible') { if (!lock || lock.released) lock = await navigator.wakeLock?.request('screen'); }
     else { await lock?.release(); lock = null; }
@@ -311,10 +434,14 @@ async function keepAwake() {
 }
 function render() {
   if (dlg.open) dlg.close();
-  toastEl.className = ''; endAim();
+  toastEl.className = ''; endAim(); clearTimeout(botTimer);
   const h = location.hash.slice(1);
   if (h === 'gra' && current) { viewGame(); const st = replay(current); if (st.finished) showWin(st); }
   else if (h === 'statystyki') viewStats();
+  else if (h === 'historia') viewHistory();
+  else if (h.startsWith('mecz-')) viewMatch(h.slice(5));
+  else if (h === 'trening') viewTraining();
+  else if (h === 'rzuty' && drill) viewDrill();
   else viewHome();
   window.scrollTo(0, 0); keepAwake();
 }

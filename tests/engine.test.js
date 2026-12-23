@@ -116,3 +116,41 @@ test('tarcza: punkt dotknięcia daje właściwe pole', async () => {
   } });
   assert.equal(dartAt(76, 0), 'T6'); assert.equal(dartAt(0, 76), 'T3'); assert.equal(dartAt(-76, 0), 'T11');
 });
+test('bot trzyma ustawioną średnią i nie rzuca niemożliwych lotek', async () => {
+  const { botDart } = await import('../docs/bot.js');
+  let seed = 11; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (const level of [20, 35, 60]) {
+    const picks = [];
+    for (let g = 0; g < 60; g++) {
+      const m = mk('', { legs: 1 }, 1); let st = replay(m);
+      while (!st.finished) { const d = botDart(st, m.cfg, level, rnd); assert.ok(isValidDart(d)); m.darts.push(d); st = replay(m); }
+      picks.push({ match: m, p: 0 });
+    }
+    const { avg } = compute(picks); assert.ok(Math.abs(avg - level) < level * 0.12, `${level}: ${avg}`);
+  }
+});
+test('bot gra także od podwójnej i z dowolnym końcem', async () => {
+  const { botDart } = await import('../docs/bot.js');
+  let seed = 5; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (const cfg of [{ start: 301, doubleIn: true }, { start: 301, doubleOut: false }]) {
+    const m = mk('', cfg, 2); let st = replay(m), n = 0;
+    while (!st.finished && n++ < 3000) { m.darts.push(botDart(st, m.cfg, 30, rnd)); st = replay(m); }
+    assert.equal(st.finished, true);
+  }
+});
+test('trening: pola po 3 lotki, trafienia i najlepsza runda', async () => {
+  const { drillTarget, drillDone, drillStats, okDrill } = await import('../docs/training.js');
+  const d = { id: 'a', player: 'x', at: 1, mode: 'all', target: 20, hits: '100' + '0'.repeat(57) + '011' };
+  assert.equal(drillTarget(d, 0), 1); assert.equal(drillTarget(d, 3), 2); assert.equal(drillTarget(d, 62), 25);
+  assert.ok(drillDone(d)); assert.ok(okDrill(d)); assert.ok(!okDrill({ ...d, hits: '2' }));
+  const s = drillStats([d, { ...d, id: 'b', mode: 'one', hits: '1010' }, { ...d, id: 'c', player: 'y' }], 'x');
+  assert.equal(s.attempts, 67); assert.equal(s.hits, 5); assert.equal(s.best, 3); assert.equal(s.rounds.length, 1);
+  const t20 = s.targets.find(t => t.target === 20); assert.equal(t20.attempts, 7); assert.equal(t20.hits, 2);
+});
+test('sędzia: angielskie wyniki kolejek', async () => {
+  const { call } = await import('../docs/voice.js');
+  const t = n => call(n).map(x => x.text).join(' ');
+  assert.equal(t(180), 'One hundred and eighty!'); assert.equal(t(140), 'One hundred and forty!'); assert.equal(t(100), 'One hundred');
+  assert.equal(t(45), 'forty-five'); assert.equal(t(119), 'One hundred and nineteen'); assert.equal(t(0), 'No score'); assert.equal(t(60), 'sixty');
+  for (let n = 0; n <= 180; n++) assert.ok(!/undefined|-$/.test(t(n)), String(n));
+});

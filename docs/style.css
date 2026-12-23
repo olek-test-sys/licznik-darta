@@ -120,3 +120,20 @@ figure { margin: 0; } figure svg { display: block; width: 100%; height: auto; }
 svg text { fill: var(--dim); font-size: 12px; }
 @media (max-height: 640px) { .bar button { min-height: 40px; } .now .rem { font-size: 60px; } .slots span { height: 32px; line-height: 28px; } .pl b { font-size: 24px; } #keys button { font-size: 20px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* zakładki, historia, trening */
+.tabs { display: grid; grid-template-columns: repeat(4, auto); gap: 4px; margin-bottom: -6px; }
+.tabs button { background: none; color: var(--dim); padding: 0 4px; font-size: 15px; border-radius: 0; border-bottom: 3px solid var(--line); }
+.tabs [aria-current] { color: var(--ink); font-weight: 700; border-color: var(--green-ink); }
+.levels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.wait button:not(.undo):not(.alt), .wait #zoom { opacity: .4; pointer-events: none; }
+.match { background: var(--panel); text-align: left; padding: 12px 16px; display: grid; gap: 4px; }
+.mrow { display: grid; grid-template-columns: minmax(0, 1fr) auto 28px; gap: 12px; align-items: baseline; color: var(--dim); }
+.mrow span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mrow b { font: 700 22px var(--num); text-align: right; } .mrow.win { color: var(--ink); font-weight: 700; } .mrow small { font-weight: 400; color: var(--dim); font-size: 14px; }
+details { background: var(--panel); border-radius: 12px; padding: 0 14px; }
+summary { min-height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; list-style: none; } summary::-webkit-details-marker { display: none; }
+summary .note { text-align: right; } summary .note::after { content: " ▾"; } details[open] summary .note::after { content: " ▴"; }
+.scroll { overflow-x: auto; padding-bottom: 12px; } .visits { margin-top: 0; } .visits td { vertical-align: top; } .visits td small { display: block; color: var(--dim); font-size: 12px; white-space: nowrap; } .visits td:nth-child(2n) { font-weight: 700; } .visits td small { font-weight: 400; }
+.targets { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; } .targets button { padding: 0; font: 700 18px var(--num); } .targets [aria-pressed=true] { background: var(--cream); color: var(--dark); }
+.drill .aimfor { font: 700 clamp(96px, 20dvh, 150px)/1 var(--num); text-align: center; padding: 10px 0; } .slots.three { grid-template-columns: repeat(3, 1fr); }
+.drill .big { flex: 1 1 0; font: 700 30px var(--num); } .drill .dbl { background: var(--dbl); color: var(--dbl-ink); } .drill .undo2 { flex: 0 0 52px; }
