@@ -15,15 +15,29 @@ export function call(score) {
 }
 export const GAME_SHOT = [{ text: 'Game shot!', rate: 0.75, pitch: 1.15 }];
 
-export function say(parts) {
-  if (!canSpeak) return;
-  speechSynthesis.cancel();
-  const en = speechSynthesis.getVoices().map(v => [v, v.lang.replace('_', '-').toLowerCase()]).filter(([, l]) => l.startsWith('en'));
+// Lista głosów wczytuje się z opóźnieniem, więc prosimy o nią od razu po starcie.
+if (canSpeak) { speechSynthesis.getVoices(); speechSynthesis.addEventListener?.('voiceschanged', () => speechSynthesis.getVoices()); }
+
+let queue = [], timer, watchdog; // queue trzyma wypowiedzi, bo Chrome potrafi je usunąć w połowie zdania
+export function hush() { clearTimeout(timer); clearTimeout(watchdog); if (canSpeak) speechSynthesis.cancel(); }
+
+// onSilent: wywoływane, gdy telefon nie zaczął mówić
+export function say(parts, onSilent) {
+  if (!canSpeak) { onSilent?.(); return; }
+  const synth = speechSynthesis, busy = synth.speaking || synth.pending;
+  clearTimeout(timer); clearTimeout(watchdog);
+  if (busy) synth.cancel();
+  const en = synth.getVoices().map(v => [v, v.lang.replace('_', '-').toLowerCase()]).filter(([, l]) => l.startsWith('en'));
   const voice = (en.find(([v, l]) => l === 'en-gb' && v.localService) ?? en.find(([, l]) => l === 'en-gb') ?? en[0])?.[0];
-  for (const { text, rate, pitch } of parts) {
+  let started = false;
+  queue = parts.map(({ text, rate, pitch }) => {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = voice?.lang ?? 'en-GB'; if (voice) u.voice = voice;
-    u.rate = rate; u.pitch = pitch;
-    speechSynthesis.speak(u);
-  }
+    u.rate = rate; u.pitch = pitch; u.onstart = () => { started = true; };
+    return u;
+  });
+  const go = () => { synth.resume(); queue.forEach(u => synth.speak(u)); };
+  // tuż po cancel() Android gubi nową wypowiedź, dlatego krótka przerwa
+  if (busy) timer = setTimeout(go, 120); else go();
+  if (onSilent) watchdog = setTimeout(() => { if (!started) onSilent(); }, 3000);
 }

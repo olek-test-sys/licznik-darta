@@ -2,7 +2,7 @@ import { replay, checkout, label, isValidDart } from './engine.js';
 import { compute, lastThree, forget, MIN_ATTEMPTS } from './stats.js';
 import { dartAt, inputBoard } from './dartboard.js';
 import { botDart } from './bot.js';
-import { canSpeak, say, call, GAME_SHOT } from './voice.js';
+import { canSpeak, say, hush, call, GAME_SHOT } from './voice.js';
 import { TARGETS, ROUND, drillTarget, drillDone, drillStats, okDrill } from './training.js';
 import { num, perc } from './format.js';
 import { trendChart, columns, board } from './charts.js';
@@ -25,7 +25,7 @@ let history = load('history', []);
 let current = load('current', null);
 let training = load('training', []);
 let drill = load('drill', null);
-let voice = load('voice', false);
+let voice = load('voice', true);
 let drillSetup = { player: null, mode: 'all', target: 20 }, shown = 30;
 let setup = load('setup', { start: 501, doubleIn: false, doubleOut: true, mode: 'legs', legs: 3, sets: 2, seats: ['ja', 'ja2'] });
 let filter = { player: setup.seats.find(s => players.some(p => p.id === s)) ?? players[0]?.id, start: 0, last: 0 };
@@ -77,7 +77,7 @@ function viewHome() {
     <section><h2>Długość meczu</h2><div class="stack">${seg('mode', [['legs', 'Legi'], ['sets', 'Sety']])}
       <div class="rows">${s.mode === 'sets' ? step('sets', 'Do ilu wygranych setów') + step('legs', 'Ile legów wygrywa set') : step('legs', 'Do ilu wygranych legów')}</div></div></section>
     <section><h2>Zasady</h2><div class="rows">${sw('doubleOut', 'Kończenie na podwójnej', s.doubleOut ? 'ostatnia lotka musi trafić w podwójną lub 50' : 'leg kończy dowolna lotka, bez statystyk podwójnych')}${sw('doubleIn', 'Start od podwójnej', s.doubleIn ? 'punkty liczą się od pierwszej podwójnej' : 'punkty liczą się od pierwszej lotki')}</div></section>
-    ${canSpeak ? `<section><h2>Dźwięk</h2><div class="rows"><div class="row"><span>Sędzia<small>po każdej kolejce czyta wynik po angielsku</small></span><button class="switch" role="switch" aria-label="Sędzia" aria-checked="${voice}" data-act="voice"></button></div></div></section>` : ''}
+    <section><h2>Dźwięk</h2><div class="rows"><div class="row"><span>Sędzia<small>po każdej kolejce czyta wynik po angielsku</small></span><button class="switch" role="switch" aria-label="Sędzia" aria-checked="${voice && canSpeak}" data-act="voice"></button></div></div></section>
     <section><h2>Wygląd</h2><div class="looks">${THEMES.map(([id, name]) => `<button data-act="theme" data-v="${id}" aria-pressed="${document.documentElement.dataset.theme === id}"><span class="mini" data-theme="${id}" aria-hidden="true"><b>501</b><i><u></u><u></u><u></u><u></u></i></span>${name}</button>`).join('')}</div></section>
     <div class="sticky">${current ? `<button class="primary go" data-act="resume">Dokończ mecz ${current.cfg.start}</button>` : ''}<button class="${current ? '' : 'primary go'}" data-act="start">${current ? 'Nowy mecz' : 'Rozpocznij mecz'}</button></div></div>`;
 }
@@ -92,6 +92,12 @@ function viewGame() {
     ${nums}<button class="w6" data-act="hit" data-n="0">Pudło</button><button data-act="hit" data-n="25">25</button><button data-act="hit" data-n="50">50</button><button class="w6 alt" data-act="input" data-v="board">Tarcza</button></div></div>`;
   mod = 'S'; drawGame();
 }
+const speaker = on => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/>${on ? '<path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/>' : '<path d="M17 9.5l5 5M22 9.5l-5 5"/>'}</svg>`;
+let warned = false;
+function silent() {
+  if (warned || document.hidden) return;
+  warned = true; toast('Nie udało się odtworzyć głosu sędziego. Na telefonie sprawdź angielski głos w ustawieniach „Zamiana tekstu na mowę”.', 'info', 7000);
+}
 function drawGame() {
   const m = current, st = replay(m), { cfg } = m, multi = m.players.length > 1;
   const score = i => (cfg.mode === 'sets' ? `${st.setsWon[i]} : ${st.legsWon[i]}` : st.finished && i === st.winner ? cfg.legs : st.legsWon[i]);
@@ -104,7 +110,7 @@ function drawGame() {
     if (!st.opened[p]) hint = 'Zacznij<b>od podwójnej</b>';
     else { const c = checkout(st.scores[p], left, cfg.doubleOut); if (c) hint = `Zamknięcie<b>${c.map(label).join(' ')}</b>`; }
   }
-  $('#board').innerHTML = `<div class="bar"><button data-act="quit">Zakończ</button><span>${cfg.start}, ${cfg.mode === 'sets' ? `set ${st.leg.set + 1}, leg ${st.leg.leg + 1}` : `leg ${st.leg.leg + 1}, do ${cfg.legs}`}</span><button data-act="matchStats">Średnie</button></div>
+  $('#board').innerHTML = `<div class="bar"><button data-act="quit">Zakończ</button><span>${cfg.start}, ${cfg.mode === 'sets' ? `set ${st.leg.set + 1}, leg ${st.leg.leg + 1}` : `leg ${st.leg.leg + 1}, do ${cfg.legs}`}</span><span class="right"><button class="spk" data-act="voice" aria-label="Sędzia" aria-pressed="${voice && canSpeak}">${speaker(voice && canSpeak)}</button><button data-act="matchStats">Średnie</button></span></div>
     ${multi ? `<div class="players">${m.players.map((pl, i) => `<div class="pl ${i === p ? 'on' : ''}"><div><span>${esc(nameOf(pl))}</span><span class="won">${String(score(i)).replaceAll(' ', '')}</span></div><div class="line"><b>${st.scores[i]}</b><span>${last(i) ? (last(i).bust ? 'fura' : '−' + last(i).scored) : ''}</span></div></div>`).join('')}</div>` : ''}
     <div class="now"><div class="who"><span>${esc(nameOf(m.players[p]))}</span><span>${multi ? '' : `${cfg.mode === 'sets' ? 'sety : legi' : 'legi'} ${score(p)}`}</span></div>
       <div class="mid"><div class="rem">${st.scores[p]}</div><div class="hint">${hint}</div></div>
@@ -153,13 +159,13 @@ function throwDart(d, byBot = false) {
   if (!byBot) navigator.vibrate?.(12);
   const st = drawGame();
   if (st.justWonLeg) {
-    if (voice) say(GAME_SHOT);
+    if (voice) say(GAME_SHOT, silent);
     return showWin(st);
   }
   const v = st.leg.visits.at(-1);
   if (st.visit.darts.length === 0 && v?.p === player) {
     toast(v.bust ? 'Fura!' : v.scored, v.bust ? 'bust' : '');
-    if (voice) say(call(v.scored));
+    if (voice) say(call(v.scored), silent);
   }
 }
 function summary(m, live = true) {
@@ -343,8 +349,13 @@ const actions = {
   hit: b => hit(Number(b.n)),
   undo: () => { if (dlg.open) dlg.close(); undoDart(); save('current', current); mod = 'S'; toastEl.className = ''; drawGame(); },
   input: b => { input = b.v; save('input', input); viewGame(); },
-  matchStats: () => openDialog(`<h1>Ten mecz</h1>${summary(current)}<div class="stack">${canSpeak ? `<button data-act="voice">${voice ? 'Wyłącz' : 'Włącz'} sędziego</button>` : ''}<button class="primary go" data-act="close">Wróć do gry</button></div>`),
-  voice: () => { voice = !voice; save('voice', voice); if (voice) say(call(180)); else speechSynthesis.cancel(); if (location.hash === '#gra') { dlg.close(); toast(voice ? 'Sędzia włączony' : 'Sędzia wyłączony', 'info'); } else { const y = scrollY; viewHome(); window.scrollTo(0, y); } },
+  matchStats: () => openDialog(`<h1>Ten mecz</h1>${summary(current)}<div class="stack"><button class="primary go" data-act="close">Wróć do gry</button></div>`),
+  voice: () => {
+    if (!canSpeak) return toast('Ta przeglądarka nie potrafi mówić. Otwórz aplikację w Chrome.', 'info', 3500);
+    voice = !voice; save('voice', voice);
+    if (location.hash === '#gra') drawGame(); else { const y = scrollY; viewHome(); window.scrollTo(0, y); }
+    if (voice) { toast('Sędzia włączony', 'info'); say(call(180), silent); } else { hush(); toast('Sędzia wyłączony', 'info'); }
+  },
   quit: () => openDialog(`<h1>Zakończyć mecz?</h1><div class="stack"><button class="primary go" data-act="pause">Dokończę później</button><button data-act="finish">Zakończ i zachowaj w statystykach</button><button class="danger" data-act="discard">Usuń ten mecz</button><button class="plain" data-act="close">Wróć do gry</button></div>`),
   pause: () => { dlg.close(); go(''); },
   finish: () => { if (archive()) { dlg.close(); go(''); } },

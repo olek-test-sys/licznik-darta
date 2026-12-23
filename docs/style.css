@@ -47,6 +47,7 @@ h1 { font-size: 26px; line-height: 1.2; } h2 { font-size: 17px; margin-bottom: 1
 #board { flex: 0 0 auto; display: grid; gap: 8px; }
 .bar { display: flex; align-items: center; justify-content: space-between; color: var(--dim); font-size: 14px; }
 .bar button { padding: 0 12px; background: none; }
+.bar .right { display: flex; align-items: center; } .bar .spk { width: 48px; padding: 0; display: grid; place-items: center; } .bar .spk[aria-pressed=true] { color: var(--green-ink); }
 .players { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
 .pl { background: var(--panel); border-radius: 10px; padding: 6px 10px; min-width: 0; border-bottom: 4px solid transparent; }
 .pl.on { border-color: var(--cream); }
