@@ -262,22 +262,32 @@ document.addEventListener('submit', e => {
 
 // Wpisywanie na tarczy: przyłóż palec, w razie potrzeby przesuń, lotka zapisuje się po puszczeniu.
 // Zsunięcie palca poza tarczę anuluje.
-let aiming = null;
+// Przytrzymanie przybliża tarczę wokół palca: pole pod nim zostaje to samo, a ruch staje się dokładniejszy.
+let aiming = null, zoomTimer, last = null;
+const ZOOM = 2, HOLD = 140;
 const aimEl = $('#aim');
 function aim(e) {
   const svg = $('#target'); if (!svg) return null;
-  const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse()), d = dartAt(p.x, p.y);
+  const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse()), box = $('#zoom').getBoundingClientRect();
+  const inside = e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom, d = inside ? dartAt(p.x, p.y) : null;
   svg.querySelectorAll('[data-d]').forEach(x => x.classList.toggle('sel', x.dataset.d === d));
   aimEl.textContent = d ? label(d) : 'Anuluj'; aimEl.className = 'on';
   aimEl.style.left = Math.min(innerWidth - 60, Math.max(60, e.clientX)) + 'px'; aimEl.style.top = Math.max(50, e.clientY - 80) + 'px';
   return d;
 }
-function endAim() { aiming = null; aimEl.className = ''; $('#target')?.querySelectorAll('.sel').forEach(x => x.classList.remove('sel')); }
+function zoomIn(e) {
+  const svg = $('#target'); if (!svg) return;
+  const b = svg.getBoundingClientRect();
+  svg.style.transformOrigin = `${e.clientX - b.left}px ${e.clientY - b.top}px`;
+  svg.classList.add('zoomed'); svg.style.transform = `scale(${ZOOM})`;
+}
+function endAim() { aiming = null; clearTimeout(zoomTimer); const t = $('#target'); if (t) { t.classList.remove('zoomed'); t.style.transform = ''; } aimEl.className = ''; $('#target')?.querySelectorAll('.sel').forEach(x => x.classList.remove('sel')); }
 document.addEventListener('pointerdown', e => {
   if (aiming !== null || e.button !== 0 || !e.target.closest('#target [data-d]')) return;
-  aiming = e.pointerId; aim(e); $('#target').setPointerCapture(e.pointerId);
+  aiming = e.pointerId; aim(e); clearTimeout(zoomTimer); last = e; zoomTimer = setTimeout(() => zoomIn(last), HOLD); $('#target').setPointerCapture(e.pointerId);
 });
-document.addEventListener('pointermove', e => { if (e.pointerId === aiming) aim(e); });
+document.addEventListener('pointermove', e => { if (e.pointerId === aiming) { last = e; aim(e); } });
+document.addEventListener('contextmenu', e => { if (e.target.closest?.('#zoom')) e.preventDefault(); });
 document.addEventListener('pointerup', e => { if (e.pointerId !== aiming) return; const d = aim(e); endAim(); if (d) throwDart(d); });
 document.addEventListener('pointercancel', e => { if (e.pointerId === aiming) endAim(); });
 

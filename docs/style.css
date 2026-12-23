@@ -76,7 +76,9 @@ h1 { font-size: 26px; line-height: 1.2; } h2 { font-size: 17px; margin-bottom: 1
 
 #keys .alt { font-size: 18px; background: none; border: 2px solid var(--line); }
 .aiming #keys { display: flex; flex-direction: column; gap: 8px; }
-#target { flex: 1 1 0; min-height: 0; width: 100%; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
+#zoom { flex: 1 1 0; min-height: 0; overflow: hidden; border-radius: 14px; }
+#target.zoomed { transition: transform .12s ease-out; }
+#target { display: block; height: 100%; width: 100%; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
 #target [data-d] { stroke: var(--bg); stroke-width: 1.5; } #target .sel { fill: var(--b-sel); } #target text { font: 700 17px var(--num); pointer-events: none; }
 .under { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; flex: 0 0 52px; } #keys .under button { font-size: 20px; grid-column: auto; } #keys .under .alt { font-size: 17px; }
 .aiming .now .rem { font-size: 58px; } .aiming .now { padding-block: 6px 8px; } .aiming .live { margin-top: 4px; } .aiming .slots span { height: 32px; line-height: 28px; }
