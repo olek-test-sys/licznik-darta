@@ -269,6 +269,13 @@ function viewHistory() {
     return `<button class="match" data-act="openMatch" data-v="${esc(m.id)}"><span class="note">${when(m.startedAt)}, ${m.cfg.start}${st.finished ? '' : ', niedokończony'}</span>${m.players.map((p, i) => `<span class="mrow ${st.winner === i ? 'win' : ''}"><span>${esc(nameOf(p))}</span><small>śr. ${num(compute([{ match: m, p: i }]).avg)}</small><b>${result(m, st, i)}</b></span>`).join('')}</button>`;
   }).join('')}${list.length > shown ? '<button data-act="more">Pokaż starsze</button>' : ''}</div>`}</div>`;
 }
+// Tarcza z trafieniami w jednym meczu, przełączana między graczami
+function matchBoards(m) {
+  const all = m.players.map((_, p) => compute([{ match: m, p }]));
+  const first = Math.max(0, m.players.findIndex((p, i) => p.id && all[i].darts));
+  return `<section class="hits"><h2>Trafione pola</h2>${m.players.length > 1 ? `<div class="chips">${m.players.map((p, i) => `<button data-act="hitsOf" data-v="${i}" aria-pressed="${i === first}">${esc(nameOf(p))}</button>`).join('')}</div>` : ''}
+    ${all.map((s, i) => `<div class="hitmap" ${i === first ? '' : 'hidden'}>${s.darts ? board(s.regions, s.darts) : '<p class="note">Brak skończonych kolejek w tym meczu.</p>'}</div>`).join('')}</section>`;
+}
 function viewMatch(id) {
   const m = history.find(x => x.id === id);
   if (!m) return go('historia');
@@ -276,6 +283,7 @@ function viewMatch(id) {
   const cell = v => (v ? `<td title="${v.darts.map(label).join(', ')}">${v.bust ? 'fura' : v.scored}<small>${v.darts.map(d => (d === 'M' ? '0' : label(d))).join(' ')}</small></td><td>${v.after}</td>` : '<td></td><td></td>');
   app.innerHTML = `<div class="page">${nav('history')}<div><h1>${st.finished ? `Wygrywa ${esc(nameOf(m.players[st.winner]))}` : 'Mecz niedokończony'}</h1>
     <p class="note">${when(m.startedAt)}, ${c.start}, ${c.mode === 'sets' ? `wygrane sety: ${c.sets}, wygrane legi w secie: ${c.legs}` : `do ${c.legs === 1 ? '1 wygranego lega' : `${c.legs} wygranych legów`}`}, ${c.doubleOut ? 'koniec na podwójnej' : 'koniec dowolny'}${c.doubleIn ? ', start od podwójnej' : ''}</p>${summary(m, false)}</div>
+    ${matchBoards(m)}
     <section><h2>Legi</h2><div class="stack">${legs.map((l, i) => {
       const by = m.players.map((_, p) => l.visits.filter(v => v.p === p)), n = Math.max(...by.map(x => x.length));
       return `<details><summary><span>${c.mode === 'sets' ? `Set ${l.set + 1}, leg ${l.leg + 1}` : `Leg ${i + 1}`}</span><span class="note">${l.winner === null ? 'przerwany' : `${esc(nameOf(m.players[l.winner]))}, ${dartsTxt(by[l.winner].reduce((a, v) => a + v.darts.length, 0))}`}</span></summary>
@@ -384,6 +392,7 @@ const actions = {
   finish: () => { if (archive()) { dlg.close(); go(''); } },
   rematch: () => { const { cfg, players: ps } = current; if (!archive()) return; dlg.close(); current = { id: uid(), startedAt: Date.now(), cfg, darts: [], players: ps }; save('current', current); viewGame(); },
   discard: () => { current = null; save('current', null); dlg.close(); go(''); },
+  hitsOf: b => { document.querySelectorAll('.hits .chips button').forEach((x, i) => x.setAttribute('aria-pressed', i === Number(b.v))); document.querySelectorAll('.hitmap').forEach((x, i) => { x.hidden = i !== Number(b.v); }); },
   openMatch: b => go('mecz-' + b.v), more: () => { shown += 30; const y = scrollY; viewHistory(); window.scrollTo(0, y); },
   delMatch: b => openDialog(`<h1>Usunąć ten mecz?</h1><p class="note">Zniknie z historii i ze statystyk wszystkich graczy. Tego nie da się cofnąć bez kopii danych.</p><div class="stack"><button class="danger" data-act="delMatchNow" data-v="${esc(b.v)}">Usuń mecz</button>${cancelBtn}</div>`),
   delMatchNow: b => { const h = history.filter(m => m.id !== b.v); if (!save('history', h)) return; history = h; dlg.close(); go('historia'); },
