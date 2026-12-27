@@ -1,7 +1,5 @@
 import { replay, sector } from './engine.js';
 
-export const MIN_ATTEMPTS = 5; // tyle prób, by podwójna mogła zostać "najlepszą"
-
 // Średnia na kolejkę = punkty / lotki * 3. Fura to 0 punktów i pełna kolejka (3 lotki).
 const visitDarts = v => (v.bust ? 3 : v.darts.length);
 const average = vs => {
@@ -70,7 +68,7 @@ export function compute(picks) {
     }
   }
   const dbl = [...doubles.values()].map(x => ({ ...x, pct: pct(x.hits, x.attempts) }))
-    .sort((a, b) => b.pct - a.pct || b.attempts - a.attempts);
+    .sort((a, b) => b.hits - a.hits || b.pct - a.pct || a.attempts - b.attempts);
   const attempts = dbl.reduce((a, x) => a + x.attempts, 0);
   const dHits = dbl.reduce((a, x) => a + x.hits, 0);
   const darts = visits.reduce((a, v) => a + v.darts.length, 0);
@@ -81,7 +79,7 @@ export function compute(picks) {
     firstAvg: average(first), avg: average(visits),
     doubles: dbl, attempts, doubleHits: dHits, doublePct: pct(dHits, attempts),
     dartsPerDouble: dHits ? attempts / dHits : null,
-    bestDouble: dbl.find(x => x.attempts >= MIN_ATTEMPTS && x.hits > 0) ?? null,
+    bestDouble: dbl[0]?.hits ? dbl[0] : null, // najwięcej trafień, tak samo jak kolejność na liście
     chances, chancesWon, chancePct: pct(chancesWon, chances),
     matches, matchesWon, legs, legsWon, highCheckout,
     bestVisit: visits.length ? Math.max(...visits.map(v => v.scored)) : null,

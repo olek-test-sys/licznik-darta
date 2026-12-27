@@ -49,7 +49,9 @@ h1 { font-size: 26px; line-height: 1.2; } h2 { font-size: 17px; margin-bottom: 1
 .bar button { padding: 0 12px; background: none; }
 .players { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
 .pl { background: var(--panel); border-radius: 10px; padding: 6px 10px; min-width: 0; border-bottom: 4px solid transparent; }
-.pl.on { border-color: var(--cream); }
+.pl.on { background: var(--cream); border-color: var(--green-ink); }
+.pl.on div, .pl.on .won, .pl.on b, .pl.on small { color: var(--dark); } .pl.on div span:first-child { font-weight: 700; }
+.pl small { display: block; font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl div { display: flex; justify-content: space-between; gap: 6px; font-size: 14px; color: var(--dim); }
 .pl div span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl .won { color: var(--ink); font-weight: 700; white-space: nowrap; flex: none; }
@@ -58,6 +60,9 @@ h1 { font-size: 26px; line-height: 1.2; } h2 { font-size: 17px; margin-bottom: 1
 .now { background: var(--cream); color: var(--dark); border-radius: 14px; padding: 10px 14px 12px; }
 .now .who { display: flex; justify-content: space-between; gap: 10px; font-weight: 600; }
 .now .who span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now .who { align-items: baseline; } .now .who span:first-child { font-size: 22px; font-weight: 700; line-height: 1.25; } .now .who i { font-style: normal; font-weight: 400; font-size: 16px; }
+.now .who span:last-child { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now.held { cursor: pointer; box-shadow: inset 0 0 0 4px var(--now-accent); } .now.bust { box-shadow: inset 0 0 0 4px var(--red); } .hint .got { font-size: 34px; line-height: 1; }
 .now .rem { font: 700 clamp(72px, 15dvh, 120px)/.95 var(--num); font-variant-numeric: tabular-nums; letter-spacing: -2px; }
 .now .mid { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .hint { text-align: right; font-size: 14px; color: var(--now-dim); } .hint b { display: block; font: 700 24px/1.2 var(--num); color: var(--now-accent); }
@@ -137,3 +142,8 @@ summary .note { text-align: right; } summary .note::after { content: " ▾"; } d
 .targets { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; } .targets button { padding: 0; font: 700 18px var(--num); } .targets [aria-pressed=true] { background: var(--cream); color: var(--dark); }
 .drill .aimfor { font: 700 clamp(96px, 20dvh, 150px)/1 var(--num); text-align: center; padding: 10px 0; } .slots.three { grid-template-columns: repeat(3, 1fr); }
 .drill .big { flex: 1 1 0; font: 700 30px var(--num); } .drill .dbl { background: var(--dbl); color: var(--dbl-ink); } .drill .undo2 { flex: 0 0 52px; }
+
+/* ustawienia bota */
+.botset { gap: 20px; } .botset .wide { width: 100%; margin-bottom: 8px; } .botset [aria-pressed=true] { background: var(--cream); color: var(--dark); font-weight: 700; }
+.botset h2 { display: flex; justify-content: space-between; align-items: baseline; } .botset output { font: 700 26px/1 var(--num); }
+dialog input[type=range] { min-height: 48px; padding: 0; border: 0; background: none; accent-color: var(--green); cursor: pointer; }

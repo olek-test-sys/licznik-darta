@@ -123,7 +123,7 @@ test('bot trzyma ustawioną średnią i nie rzuca niemożliwych lotek', async ()
     const picks = [];
     for (let g = 0; g < 60; g++) {
       const m = mk('', { legs: 1 }, 1); let st = replay(m);
-      while (!st.finished) { const d = botDart(st, m.cfg, level, rnd); assert.ok(isValidDart(d)); m.darts.push(d); st = replay(m); }
+      while (!st.finished) { const d = botDart(st, m.cfg, level, undefined, rnd); assert.ok(isValidDart(d)); m.darts.push(d); st = replay(m); }
       picks.push({ match: m, p: 0 });
     }
     const { avg } = compute(picks); assert.ok(Math.abs(avg - level) < level * 0.12, `${level}: ${avg}`);
@@ -134,7 +134,7 @@ test('bot gra także od podwójnej i z dowolnym końcem', async () => {
   let seed = 5; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
   for (const cfg of [{ start: 301, doubleIn: true }, { start: 301, doubleOut: false }]) {
     const m = mk('', cfg, 2); let st = replay(m), n = 0;
-    while (!st.finished && n++ < 3000) { m.darts.push(botDart(st, m.cfg, 30, rnd)); st = replay(m); }
+    while (!st.finished && n++ < 3000) { m.darts.push(botDart(st, m.cfg, 30, 20, rnd)); st = replay(m); }
     assert.equal(st.finished, true);
   }
 });
@@ -146,4 +146,28 @@ test('trening: pola po 3 lotki, trafienia i najlepsza runda', async () => {
   const s = drillStats([d, { ...d, id: 'b', mode: 'one', hits: '1010' }, { ...d, id: 'c', player: 'y' }], 'x');
   assert.equal(s.attempts, 67); assert.equal(s.hits, 5); assert.equal(s.best, 3); assert.equal(s.rounds.length, 1);
   const t20 = s.targets.find(t => t.target === 20); assert.equal(t20.attempts, 7); assert.equal(t20.hits, 2);
+});
+
+test('bot trzyma naraz średnią i skuteczność podwójnych', async () => {
+  const { botDart } = await import('../docs/bot.js');
+  let seed = 7; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (const [level, dbl] of [[30, 8], [30, 50], [50, 25]]) {
+    const picks = [];
+    for (let g = 0; g < 80; g++) {
+      const m = mk('', {}, 1); let st = replay(m);
+      while (!st.finished) { m.darts.push(botDart(st, m.cfg, level, dbl, rnd)); st = replay(m); }
+      picks.push({ match: m, p: 0 });
+    }
+    const r = compute(picks);
+    assert.ok(Math.abs(r.avg - level) < level * 0.12, `średnia ${level}: ${r.avg}`);
+    assert.ok(Math.abs(r.doublePct - dbl) < Math.max(3, dbl * 0.25), `podwójne ${dbl}: ${r.doublePct}`);
+  }
+});
+test('32 i D16 kończy lega, najwięcej trafień jest na czele podwójnych', () => {
+  const m = mk(T + 'T20 S20 S9 D16', { start: 301 }, 1); // 301-180-89=32
+  assert.equal(replay(m).finished, true);
+  const d2 = mk(T + 'T20 S20 S19 S18 D2', { start: 301 }, 1); // 121-99=22, 22-18=4, D2 za pierwszym razem
+  const d16 = mk(T + 'T20 S20 S9 M D16', { start: 301 }, 1);
+  const r = compute([d2, d16, { ...d16 }].map(match => ({ match, p: 0 })));
+  assert.equal(r.bestDouble.target, 16); assert.equal(r.doubles[0], r.bestDouble); assert.equal(r.bestDouble.hits, 2);
 });
