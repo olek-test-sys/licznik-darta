@@ -110,18 +110,20 @@ const throwCost = d => (sector(d) === 25 ? (d[0] === 'D' ? 14 : 8) : d[0] === 'S
 const ALL = [];
 for (const m of ['S', 'T', 'D']) for (let i = 20; i >= 1; i--) ALL.push(m + i);
 ALL.push('S25', 'D25');
-const memo = new Map();
+const common = new Map();
 
-function route(rem, darts, doubleOut) {
+// own: { costs, memo } gracza albo null, gdy liczą się koszty wspólne dla wszystkich
+function route(rem, darts, doubleOut, own = null) {
+  const memo = own?.memo ?? common, costs = own?.costs ?? DOUBLE_COST;
   const key = `${rem}|${darts}|${doubleOut}`;
   if (memo.has(key)) return memo.get(key);
   let best = null;
   const offer = (cost, path) => { if (!best || cost < best.cost - 1e-9) best = { cost, path }; };
   for (const d of ALL) {
     const left = rem - points(d);
-    if (left === 0 && (!doubleOut || isDouble(d))) offer(doubleOut ? DOUBLE_COST[sector(d)] ?? 3 : throwCost(d) + (d[0] === 'S' ? 0 : 2), [d]);
+    if (left === 0 && (!doubleOut || isDouble(d))) offer(doubleOut ? costs[sector(d)] ?? 3 : throwCost(d) + (d[0] === 'S' ? 0 : 2), [d]);
     else if (darts > 1 && left >= (doubleOut ? 2 : 1)) {
-      const next = route(left, darts - 1, doubleOut);
+      const next = route(left, darts - 1, doubleOut, own);
       if (next) offer(throwCost(d) + (doubleOut || d[0] === 'S' ? 0 : 2) + next.cost, [d, ...next.path]);
     }
   }
@@ -132,4 +134,25 @@ function route(rem, darts, doubleOut) {
 export function checkout(remaining, darts, doubleOut = true) {
   if (remaining > 60 * darts || darts < 1) return null;
   return route(remaining, darts, doubleOut)?.path ?? null;
+}
+
+// Koszty podwójnych według skuteczności gracza. doubles: [{ target, attempts, hits }].
+// Mało prób niewiele zmienia: wynik jest ściągany do średniej gracza, jakby miał na każdej CAUTION dodatkowych prób.
+const MIN_OWN = 20, CAUTION = 15;
+export function ownDoubles(doubles) {
+  const known = doubles.filter(x => x.target !== 25), sum = k => known.reduce((a, x) => a + x[k], 0);
+  const attempts = sum('attempts'), hits = sum('hits');
+  if (attempts < MIN_OWN || !hits) return null;
+  const mean = hits / attempts, costs = { ...DOUBLE_COST };
+  for (const x of known) {
+    const rate = (x.hits + CAUTION * mean) / (x.attempts + CAUTION);
+    costs[x.target] = (DOUBLE_COST[x.target] ?? 3) - 2.5 * Math.log2(rate / mean);
+  }
+  return { costs, memo: new Map() };
+}
+// Droga na podwójną, którą gracz trafia najlepiej, ale nigdy dłuższa niż zwykła podpowiedź.
+export function ownCheckout(remaining, darts, own) {
+  const usual = checkout(remaining, darts, true);
+  if (!usual || !own || usual.at(-1) === 'D25') return usual;
+  return route(remaining, usual.length, true, own)?.path ?? usual;
 }

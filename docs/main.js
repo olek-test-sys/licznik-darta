@@ -1,8 +1,9 @@
-import { replay, checkout, label, isValidDart } from './engine.js';
+import { replay, checkout, ownCheckout, ownDoubles, label, isValidDart } from './engine.js';
 import { compute, lastThree, forget } from './stats.js';
 import { dartAt, inputBoard } from './dartboard.js';
 import { DOUBLE_MIN, averageRange, botDart, usualDouble } from './bot.js';
 import { TARGETS, ROUND, drillTarget, drillDone, drillStats, okDrill } from './training.js';
+import { FORM, GOALS, goalNow, months, ofPlayer, okGoal, review } from './progress.js';
 import { num, perc } from './format.js';
 import { trendChart, columns, board } from './charts.js';
 
@@ -24,6 +25,7 @@ let history = load('history', []);
 let current = load('current', null);
 let training = load('training', []);
 let drill = load('drill', null);
+let goals = load('goals', {}); // { id gracza: { kind: 'avg' | 'dbl', value } }
 let drillSetup = { player: null, mode: 'all', target: 20 }, shown = 30;
 let setup = load('setup', { start: 501, doubleIn: false, doubleOut: true, mode: 'legs', legs: 3, sets: 2, seats: ['ja', 'ja2'] });
 let filter = { player: setup.seats.find(s => players.some(p => p.id === s)) ?? players[0]?.id, start: 0, last: 0 };
@@ -111,6 +113,14 @@ function hold(v, ms) {
   held = v; heldUntil = Date.now() + ms;
   heldTimer = setTimeout(() => { release(); if (current && location.hash === '#gra') drawGame(); }, ms);
 }
+// Skuteczność podwójnych z historii gracza, liczona raz na zmianę historii
+let ownCache = new Map(), ownOf = null;
+function ownFor(id) {
+  if (!players.some(p => p.id === id)) return null;
+  if (ownOf !== history) { ownOf = history; ownCache = new Map(); }
+  if (!ownCache.has(id)) ownCache.set(id, ownDoubles(ofPlayer(history, id).doubles));
+  return ownCache.get(id);
+}
 function drawGame() {
   const m = current, st = replay(m), { cfg } = m, multi = m.players.length > 1;
   const score = i => (cfg.mode === 'sets' ? `${st.setsWon[i]} : ${st.legsWon[i]}` : st.finished && i === st.winner ? cfg.legs : st.legsWon[i]);
@@ -122,7 +132,8 @@ function drawGame() {
   if (held) hint = held.bust ? '<b class="got">Fura!</b>' : `Kolejka<b class="got">${held.scored}</b>`;
   else if (!st.finished) {
     if (!st.opened[p]) hint = 'Zacznij<b>od podwójnej</b>';
-    else { const c = checkout(st.scores[p], left, cfg.doubleOut); if (c) hint = `Zamknięcie<b>${c.map(label).join(' ')}</b>`; }
+    else { const usual = checkout(st.scores[p], left, cfg.doubleOut), c = cfg.doubleOut ? ownCheckout(st.scores[p], left, ownFor(m.players[p].id)) : usual;
+      if (c) hint = `${c.join() === usual.join() ? 'Zamknięcie' : 'Dla Ciebie'}<b>${c.map(label).join(' ')}</b>`; }
   }
   $('#board').innerHTML = `<div class="bar"><button data-act="quit">Zakończ</button><span>${cfg.start}, ${cfg.mode === 'sets' ? `set ${st.leg.set + 1}, leg ${st.leg.leg + 1}` : `leg ${st.leg.leg + 1}, do ${cfg.legs}`}</span><button data-act="matchStats">Średnie</button></div>
     ${multi ? `<div class="players">${m.players.map((pl, i) => `<div class="pl ${i === p ? 'on' : ''}" ${i === p ? 'aria-current="true"' : ''}><div><span>${i === p ? '▶ ' : ''}${esc(nameOf(pl))}</span><span class="won">${String(score(i)).replaceAll(' ', '')}</span></div><div class="line"><b>${st.scores[i]}</b><span>${last(i) ? (last(i).bust ? 'fura' : '−' + last(i).scored) : ''}</span></div><small>${last(i) ? last(i).darts.map(d => (d === 'M' ? '0' : label(d))).join(' ') : '&nbsp;'}</small></div>`).join('')}</div>` : ''}
@@ -182,11 +193,27 @@ function summary(m, live = true) {
   return `<table><thead><tr><th></th>${m.players.map(p => `<th>${esc(nameOf(p))}</th>`).join('')}</tr></thead><tbody>
     ${live ? `<tr><td>Ostatnie 3 lotki</td>${m.players.map((_, p) => `<td>${lastThree(m, p) ?? '–'}</td>`).join('')}</tr>` : ''}${row('Pierwsze 3 kolejki', s => num(s.firstAvg))}${row('Wszystkie kolejki', s => num(s.avg))}${m.cfg.doubleOut ? row('Podwójne', s => (s.attempts ? `${s.doubleHits}/${s.attempts}` : '–')) : ''}${row('Najlepsza kolejka', s => s.bestVisit ?? '–')}</tbody></table>`;
 }
+// ---------- podsumowanie na tle zwykłej formy ----------
+const RECORDS = { visit: ['najlepsza kolejka', v => v], avg: ['najwyższa średnia meczu', v => num(v)], checkout: ['najwyższe zamknięcie', v => v], leg: ['najkrótszy leg', v => dartsTxt(v)] };
+function versus(now, usual, unit = '') {
+  const d = now - usual;
+  if (Math.abs(d) < 1) return 'tak jak zwykle';
+  return `o ${num(Math.abs(d))}${unit} ${d > 0 ? 'lepiej' : 'gorzej'} niż zwykle`;
+}
+function reviewHtml(m) {
+  const mine = m.players.filter(p => players.some(x => x.id === p.id));
+  return mine.map(pl => {
+    const r = review(m, pl.id, history), { now, usual } = r, title = mine.length > 1 ? esc(nameOf(pl)) : 'Twoja forma';
+    if (!usual) return `<section class="review"><h2>${title}</h2><p class="note">Porównanie z formą pojawi się po ${plural(r.missing, 'kolejnym meczu', 'kolejnych meczach', 'kolejnych meczach')} ${m.cfg.start}.</p></section>`;
+    return `<section class="review"><h2>${title}</h2><p>Średnia <b>${num(now.avg)}</b>, ${versus(now.avg, usual.avg)}</p>${now.attempts && usual.attempts ? `<p>Podwójne <b>${perc(now.doublePct)}</b>, zwykle ${perc(usual.doublePct)}</p>` : ''}
+      ${r.records.map(x => `<p class="record">★ Rekord: ${RECORDS[x.kind][0]} <b>${RECORDS[x.kind][1](x.value)}</b>${x.old ? `, było ${RECORDS[x.kind][1](x.old)}` : ''}</p>`).join('')}</section>`;
+  }).join('');
+}
 function showWin(st) {
   const leg = st.legs.filter(l => l.winner !== null).at(-1), w = leg.winner;
   const vs = leg.visits.filter(v => v.p === w), darts = vs.reduce((a, v) => a + v.darts.length, 0);
   const who = esc(nameOf(current.players[w]));
-  openDialog(`<h1>${st.finished ? 'Mecz' : st.justWonSet ? 'Set' : 'Leg'} dla: ${who}</h1><p class="note">Zamknięcie ${vs.at(-1).before}, leg w ${darts} ${darts === 1 ? 'lotce' : 'lotkach'}</p>${summary(current)}
+  openDialog(`<div class="winbox"><h1>${st.finished ? 'Mecz' : st.justWonSet ? 'Set' : 'Leg'} dla: ${who}</h1><p class="note">Zamknięcie ${vs.at(-1).before}, leg w ${darts} ${darts === 1 ? 'lotce' : 'lotkach'}</p>${st.finished ? reviewHtml(current) : ''}${summary(current, !st.finished)}</div>
     <div class="stack">${st.finished ? '<button class="primary go" data-act="finish">Zapisz mecz</button><button data-act="rematch">Zapisz i zagraj rewanż</button>' : '<button class="primary go" data-act="close">Następny leg</button>'}
     <button class="plain" data-act="undo">Cofnij ostatnią lotkę</button></div>`, st.finished);
   guardUntil = Date.now() + 500;
@@ -232,6 +259,47 @@ function tip(s) {
   if (s.missPct > 15) return `${perc(s.missPct)} lotek nie daje punktów. Celuj w środek dużych pól, zanim zaczniesz polować na potrójne.`;
   return null;
 }
+// ---------- postępy i cel ----------
+function monthsHtml(id) {
+  const all = [...history, ...(current ? [current] : [])].filter(m => !filter.start || m.cfg.start === filter.start), { prev, cur, variant } = months(all, id);
+  if (!prev.s.visits && !cur.s.visits) return '';
+  const name = x => new Date(x.at).toLocaleDateString('pl-PL', { month: 'long' });
+  const row = (t, a, b, f, better = 1, digits = 1) => {
+    // różnica z liczb zaokrąglonych tak jak w tabeli, żeby się zgadzała
+    const r = x => Number(x.toFixed(digits)), d = a === null || b === null ? null : r(b) - r(a), same = d !== null && Math.abs(d) < 0.05;
+    const diff = d === null ? '–' : same ? 'bez zmian' : `${d > 0 ? '+' : '−'}${num(Math.abs(d), digits)}<small>${d * better > 0 ? 'lepiej' : 'gorzej'}</small>`;
+    return `<tr><td>${t}</td><td>${f(a)}</td><td><b>${f(b)}</b></td><td class="${d === null || same ? '' : d * better > 0 ? 'up' : 'down'}">${diff}</td></tr>`;
+  };
+  return `<section><h2>Miesiąc do miesiąca</h2><table class="months"><thead><tr><th></th><th>${name(prev)}</th><th>${name(cur)}</th><th>zmiana</th></tr></thead><tbody>
+    ${row('Średnia', prev.s.avg, cur.s.avg, num)}${row('Podwójne', prev.s.doublePct, cur.s.doublePct, perc, 1, Math.min(prev.s.doublePct ?? 0, cur.s.doublePct ?? 0) < 10 ? 1 : 0)}${variant ? row(`Lotki na leg ${variant}`, prev.leg, cur.leg, x => num(x, 0), -1, 0) : ''}
+    <tr><td>Mecze</td><td>${prev.matches}</td><td>${cur.matches}</td><td></td></tr></tbody></table></section>`;
+}
+const goalText = (kind, v) => (kind === 'avg' ? num(v) : perc(v));
+function goalHtml(id) {
+  const g = goals[id];
+  if (!g) return `<section><h2>Twój cel</h2><button style="width:100%" data-act="goal">Ustaw cel</button></section>`;
+  const now = goalNow(g.kind, [...history, ...(current ? [current] : [])], id), done = now !== null && now >= g.value;
+  return `<section><h2>Twój cel</h2><div class="goal"><div><span>${GOALS[g.kind].name} <b>${goalText(g.kind, g.value)}</b></span><button class="plain" data-act="goal">Zmień</button></div>
+    <span class="track"><i style="width:${Math.min(100, ((now ?? 0) / g.value) * 100)}%"></i></span>
+    <p class="note">${now === null ? 'Rozegraj mecz, żeby zobaczyć postęp.' : `Ostatnie ${FORM} meczów: ${goalText(g.kind, now)}. ${done ? 'Cel osiągnięty!' : `Brakuje ${num(g.value - now)}${g.kind === 'dbl' ? ' pkt proc.' : '.'}`}`}</p></div></section>`;
+}
+let goalForm = null;
+function goalDefault(kind) {
+  const { min, max } = GOALS[kind], now = goalNow(kind, history, filter.player);
+  return Math.min(max, Math.max(min, now === null ? (kind === 'avg' ? 40 : 20) : Math.ceil(now) + (kind === 'avg' ? 3 : 5)));
+}
+function goalDialog() {
+  const f = goalForm, { min, max } = GOALS[f.kind], unit = f.kind === 'dbl' ? '%' : '';
+  openDialog(`<h1>Cel: ${esc(players.find(p => p.id === filter.player).name)}</h1><p class="note">Liczy się z ${FORM} ostatnich meczów.</p><div class="stack botset"><div class="seg">${Object.entries(GOALS).map(([k, g]) => `<button data-act="goalKind" data-v="${k}" aria-pressed="${f.kind === k}">${g.name}</button>`).join('')}</div>
+    <div><label for="goal"><h2>${f.kind === 'avg' ? 'Średnia na kolejkę' : 'Skuteczność na podwójnych'} <output id="goalOut">${f.value}${unit}</output></h2></label><input type="range" id="goal" min="${min}" max="${max}" step="1" value="${f.value}"></div>
+    <button class="primary go" data-act="goalSave">Zapisz cel</button>${goals[filter.player] ? '<button class="danger" data-act="goalDrop">Usuń cel</button>' : ''}${cancelBtn}</div>`);
+}
+document.addEventListener('input', e => { if (e.target.id === 'goal') { goalForm.value = Number(e.target.value); $('#goalOut').textContent = goalForm.value + (goalForm.kind === 'dbl' ? '%' : ''); } });
+function setGoal(g) {
+  const next = { ...goals }; if (g) next[filter.player] = g; else delete next[filter.player];
+  if (!save('goals', next)) return;
+  goals = next; dlg.close(); const y = scrollY; viewStats(); window.scrollTo(0, y);
+}
 function viewStats() {
   if (!players.some(p => p.id === filter.player)) filter.player = players[0]?.id;
   let ms = [...history, ...(current ? [current] : [])].filter(m => m.players.some(p => p.id === filter.player) && (!filter.start || m.cfg.start === filter.start));
@@ -245,6 +313,7 @@ function viewStats() {
       <div class="best"><div><b>${perc(s.doublePct)}</b><small>skuteczność na podwójnych${s.attempts ? `, ${s.doubleHits} z ${plural(s.attempts, 'próby', 'prób', 'prób')}` : ''}</small></div>
       <div><b>${b ? dn(b.target) : '–'}</b><small>${b ? `najczęściej trafiana podwójna: ${plural(b.hits, 'raz', 'razy', 'razy')}, skuteczność ${perc(b.pct)}` : 'najczęściej trafiana podwójna'}</small></div></div></section>
     ${advice ? `<p>${advice}</p>` : ''}
+    ${goalHtml(filter.player)}${monthsHtml(filter.player)}
     ${s.doubles.length ? `<section><h2>Każda podwójna osobno</h2><p class="note" style="margin:-6px 0 8px">Od najczęściej trafianej. Pasek pokazuje liczbę trafień.</p>${s.doubles.map(d => `<div class="dbl-row"><b>${dn(d.target)}</b><span class="track"><i style="width:${b ? (d.hits / b.hits) * 100 : 0}%"></i></span><span>${d.hits} z ${d.attempts} (${perc(d.pct)})</span></div>`).join('')}</section>` : ''}
     <section><h2>Forma w kolejnych meczach</h2>${trendChart(s.trend)}</section>
     <section><h2>Gdzie trafiasz</h2>${board(s.regions, s.darts)}</section>
@@ -331,7 +400,7 @@ function endDrill() {
 }
 
 function exportData() {
-  const blob = new Blob([JSON.stringify({ app: 'licznik-darta', version: 1, players, training, history: [...history, ...(current?.darts.length ? [current] : [])] })], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ app: 'licznik-darta', version: 1, players, training, goals, history: [...history, ...(current?.darts.length ? [current] : [])] })], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = `dart-kopia-${new Date().toLocaleDateString('sv')}.json`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
@@ -355,6 +424,8 @@ $('#file').addEventListener('change', async e => {
     const drills = [...training, ...(d.training ?? []).filter(x => !training.some(t => t.id === x.id))].sort((a, b) => a.at - b.at);
     if (!save('history', merged) || !save('training', drills)) return;
     training = drills;
+    const fromCopy = Object.fromEntries(Object.entries(d.goals ?? {}).filter(([, g]) => okGoal(g)));
+    goals = { ...fromCopy, ...goals }; save('goals', goals);
     history = merged;
     // nazwy z kopii wygrywają, bo zwykle wczytuje się ją na nowym telefonie
     players = [...players.map(p => d.players.find(x => x.id === p.id) ?? p), ...d.players.filter(x => !players.some(p => p.id === x.id))].map(({ id, name }) => ({ id, name }));
@@ -413,6 +484,7 @@ const actions = {
     if (players.length < 2 || !save('history', h)) return;
     history = h; training = training.filter(t => t.player !== id); save('training', training); if (drill?.player === id) { drill = null; save('drill', null); }
     players = players.filter(p => p.id !== id); save('players', players);
+    delete goals[id]; save('goals', goals);
     setup.seats = setup.seats.filter(s => s !== id); if (!setup.seats.some(s => !isBot(s))) setup.seats.unshift(players[0].id);
     save('setup', setup);
     if (current) { current.players = current.players.map(p => (p.id === id ? { id: null, name: nameOf(p) } : p)); save('current', current); }
@@ -420,6 +492,9 @@ const actions = {
   },
   clear: () => { const n = esc(players.find(p => p.id === filter.player)?.name ?? ''); openDialog(`<h1>Wyczyścić statystyki?</h1><p class="note">Znikną mecze i wyniki treningów. Tego nie da się cofnąć bez kopii danych. Nazwy graczy zostaną${current?.darts.length ? ', trwający mecz też' : ''}.</p><div class="stack"><button data-act="export">Najpierw zapisz kopię</button><button class="danger" data-act="clearNow" data-v="one">Wyczyść tylko: ${n}</button><button class="danger" data-act="clearNow" data-v="all">Wyczyść wszystkich graczy</button>${cancelBtn}</div>`); },
   clearNow: b => { const h = b.v === 'all' ? [] : forget(history, filter.player); if (!save('history', h)) return; history = h; training = b.v === 'all' ? [] : training.filter(t => t.player !== filter.player); save('training', training); dlg.close(); viewStats(); window.scrollTo(0, 0); toast('Statystyki wyczyszczone', 'info', 2000); },
+  goal: () => { goalForm = { ...(goals[filter.player] ?? { kind: 'avg', value: goalDefault('avg') }) }; goalDialog(); },
+  goalKind: b => { if (b.v === goalForm.kind) return; const g = goals[filter.player]; goalForm = g?.kind === b.v ? { ...g } : { kind: b.v, value: goalDefault(b.v) }; goalDialog(); },
+  goalSave: () => setGoal({ ...goalForm }), goalDrop: () => setGoal(null),
   export: exportData, import: () => $('#file').click(),
 };
 document.addEventListener('click', e => { if (Date.now() < guardUntil && dlg.contains(e.target)) return; const b = e.target.closest('[data-act]'); if (b && !b.disabled) actions[b.dataset.act](b.dataset); });

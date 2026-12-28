@@ -149,3 +149,10 @@ summary .note { text-align: right; } summary .note::after { content: " ▾"; } d
 dialog input[type=range] { min-height: 48px; padding: 0; border: 0; background: none; accent-color: var(--green); cursor: pointer; }
 .hits .chips { margin-bottom: 14px; }
 .stepper .sec { width: 60px; white-space: nowrap; }
+
+/* forma, postępy, cel */
+.review { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--bg); display: grid; gap: 4px; } .review h2 { margin-bottom: 2px; } .review .record { color: var(--green-ink); font-weight: 600; }
+.months { margin-top: 0; } .months small { display: block; font-size: 12px; } .months .up { color: var(--green-ink); } .months .down { color: var(--red-ink); }
+.goal { background: var(--panel); border-radius: 14px; padding: 8px 16px 14px; display: grid; gap: 8px; } .goal > div { display: flex; justify-content: space-between; align-items: center; } .goal > div b { font: 700 26px/1 var(--num); margin-left: 6px; } .goal .plain { margin-right: -16px; }
+.winbox:focus-visible { outline: none; }
+.winbox { max-height: calc(100dvh - 290px); overflow-y: auto; } /* przyciski pod spodem są zawsze widoczne */

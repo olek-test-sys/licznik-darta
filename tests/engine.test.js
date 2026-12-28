@@ -171,3 +171,38 @@ test('32 i D16 kończy lega, najwięcej trafień jest na czele podwójnych', () 
   const r = compute([d2, d16, { ...d16 }].map(match => ({ match, p: 0 })));
   assert.equal(r.bestDouble.target, 16); assert.equal(r.doubles[0], r.bestDouble); assert.equal(r.bestDouble.hits, 2);
 });
+
+test('zamknięcia pod gracza: jego podwójna, nigdy dłuższa droga, poprawne dla każdego wyniku', async () => {
+  const { ownDoubles, ownCheckout } = await import('../docs/engine.js');
+  const d = (target, hits, attempts) => ({ target, hits, attempts });
+  assert.equal(ownDoubles([d(16, 3, 10)]), null, 'za mało prób');
+  const own = ownDoubles([d(20, 1, 20), d(16, 8, 25), d(8, 1, 10), d(10, 0, 12)]);
+  assert.deepEqual(checkout(52, 3), ['S12', 'D20']); assert.deepEqual(ownCheckout(52, 3, own), ['S20', 'D16']);
+  assert.deepEqual(ownCheckout(40, 3, own), ['D20']); assert.deepEqual(ownCheckout(52, 3, null), checkout(52, 3));
+  for (let r = 2; r <= 180; r++) for (const n of [1, 2, 3]) {
+    const a = checkout(r, n), b = ownCheckout(r, n, own);
+    assert.equal(!a, !b, `${r}/${n}`); if (!a) continue;
+    assert.ok(b.length <= a.length); assert.equal(b.reduce((x, y) => x + points(y), 0), r); assert.ok(isDouble(b.at(-1)));
+  }
+});
+test('podsumowanie meczu: porównanie, rekordy i próg 3 meczów', async () => {
+  const { review } = await import('../docs/progress.js');
+  const at = (id, darts, cfg) => ({ ...mk(darts, { start: 301, ...cfg }, 1), id });
+  const weak = 'S20 S20 S20 T20 S20 S5 S20 S20 S20 S20 S1 S15 D10', strong = T + 'T20 S20 S1 D20'; // 180, 81, D20
+  const h = ['a', 'b', 'c'].map(x => at(x, weak)), best = at('d', strong);
+  assert.equal(replay(best).finished, true);
+  assert.equal(review(best, 'p0', h.slice(1)).missing, 1); assert.equal(review(best, 'p0', h.slice(1)).usual, null);
+  assert.equal(review(best, 'p0', [...h.slice(1), at('e', weak, { start: 501 })]).missing, 1, '501 nie miesza się z 301');
+  const r = review(best, 'p0', [...h, best]);
+  assert.ok(r.now.avg > r.usual.avg); assert.ok(r.records.some(x => x.kind === 'visit' && x.value === 180)); assert.ok(r.records.some(x => x.kind === 'avg'));
+  assert.deepEqual(review(at('f', weak), 'p0', h).records, [], 'wyrównanie to nie rekord');
+});
+test('miesiąc do miesiąca i cel', async () => {
+  const { months, goalNow, okGoal } = await import('../docs/progress.js');
+  const day = (y, m, d) => new Date(y, m, d, 12).getTime(), on = (at, darts) => ({ ...mk(darts, {}, 1), startedAt: at });
+  const ms = [on(day(2026, 10, 30), 'M M M'), on(day(2026, 11, 1), 'S20 S20 S20'), on(day(2026, 11, 31), 'S20 S20 S20'), on(day(2027, 0, 1), 'T20 T20 T20')];
+  const r = months(ms, 'p0', new Date(2027, 0, 15));
+  assert.equal(r.prev.matches, 2); assert.equal(r.prev.s.avg, 60); assert.equal(r.cur.s.avg, 180); assert.equal(r.cur.leg, null);
+  assert.equal(goalNow('avg', ms, 'p0'), 75); assert.equal(goalNow('dbl', ms, 'p0'), null);
+  assert.ok(okGoal({ kind: 'avg', value: 45 })); for (const g of [null, { kind: 'x', value: 45 }, { kind: 'avg', value: 900 }, { kind: 'toString', value: 1 }]) assert.ok(!okGoal(g));
+});
