@@ -28,6 +28,8 @@ let drillSetup = { player: null, mode: 'all', target: 20 }, shown = 30;
 let setup = load('setup', { start: 501, doubleIn: false, doubleOut: true, mode: 'legs', legs: 3, sets: 2, seats: ['ja', 'ja2'] });
 let filter = { player: setup.seats.find(s => players.some(p => p.id === s)) ?? players[0]?.id, start: 0, last: 0 };
 let mod = 'S', renaming = null;
+const HOLD_MAX = 10;
+let holdSec = Math.min(HOLD_MAX, Math.max(0, Number(load('hold', 2)) || 0)); // ile sekund widać skończoną kolejkę, 0 = wcale
 let input = load('input', 'keys'); // 'keys' albo 'board'
 
 const nameOf = pl => players.find(x => x.id === pl.id)?.name ?? pl.name;
@@ -85,6 +87,7 @@ function viewHome() {
     <section><h2>Długość meczu</h2><div class="stack">${seg('mode', [['legs', 'Legi'], ['sets', 'Sety']])}
       <div class="rows">${s.mode === 'sets' ? step('sets', 'Do ilu wygranych setów') + step('legs', 'Ile legów wygrywa set') : step('legs', 'Do ilu wygranych legów')}</div></div></section>
     <section><h2>Zasady</h2><div class="rows">${sw('doubleOut', 'Kończenie na podwójnej', s.doubleOut ? 'ostatnia lotka musi trafić w podwójną lub 50' : 'leg kończy dowolna lotka, bez statystyk podwójnych')}${sw('doubleIn', 'Start od podwójnej', s.doubleIn ? 'punkty liczą się od pierwszej podwójnej' : 'punkty liczą się od pierwszej lotki')}</div></section>
+    <section><h2>Podgląd kolejki</h2><div class="rows"><div class="row"><span>Czas po 3. lotce<small>${holdSec ? 'tyle widać wynik, zanim pokaże się następny gracz' : 'od razu pokazuje się następny gracz'}</small></span><span class="stepper"><button data-act="holdStep" data-v="-0.5" aria-label="Krócej" ${holdSec <= 0 ? 'disabled' : ''}>−</button><b class="sec">${holdSec.toLocaleString('pl-PL')} s</b><button data-act="holdStep" data-v="0.5" aria-label="Dłużej" ${holdSec >= HOLD_MAX ? 'disabled' : ''}>+</button></span></div></div></section>
     <section><h2>Wygląd</h2><div class="looks">${THEMES.map(([id, name]) => `<button data-act="theme" data-v="${id}" aria-pressed="${document.documentElement.dataset.theme === id}"><span class="mini" data-theme="${id}" aria-hidden="true"><b>501</b><i><u></u><u></u><u></u><u></u></i></span>${name}</button>`).join('')}</div></section>
     <div class="sticky">${current ? `<button class="primary go" data-act="resume">Dokończ mecz ${current.cfg.start}</button>` : ''}<button class="${current ? '' : 'primary go'}" data-act="start">${current ? 'Nowy mecz' : 'Rozpocznij mecz'}</button></div></div>`;
 }
@@ -101,11 +104,11 @@ function viewGame() {
 }
 // Skończona kolejka zostaje na ekranie, żeby dało się ją sprawdzić, zanim pokaże się następny gracz.
 // Kolejny rzut, "Cofnij" albo dotknięcie panelu przechodzi dalej od razu.
-const HOLD_VISIT = 3500, HOLD_BOT = 2200;
 let held = null, heldUntil = 0, heldTimer;
 function release() { clearTimeout(heldTimer); held = null; heldUntil = 0; }
 function hold(v, ms) {
-  release(); held = v; heldUntil = Date.now() + ms;
+  release(); if (!ms) return;
+  held = v; heldUntil = Date.now() + ms;
   heldTimer = setTimeout(() => { release(); if (current && location.hash === '#gra') drawGame(); }, ms);
 }
 function drawGame() {
@@ -169,7 +172,7 @@ function throwDart(d, byBot = false) {
   release(); current.darts.push(d); save('current', current); mod = 'S';
   if (!byBot) navigator.vibrate?.(12);
   const st = replay(current), v = st.leg.visits.at(-1);
-  if (!st.justWonLeg && st.visit.darts.length === 0 && v?.p === player) hold(v, byBot ? HOLD_BOT : HOLD_VISIT);
+  if (!st.justWonLeg && st.visit.darts.length === 0 && v?.p === player) hold(v, holdSec * 1000);
   drawGame();
   if (st.justWonLeg) showWin(st);
 }
@@ -369,6 +372,7 @@ const actions = {
   theme: b => { document.documentElement.dataset.theme = b.v; save('theme', b.v); applyTheme(); const y = scrollY; viewHome(); window.scrollTo(0, y); },
   toggle: b => { setup[b.k] = !setup[b.k]; saveSetup(); },
   step: b => { setup[b.k] = Math.min(15, Math.max(1, setup[b.k] + Number(b.v))); saveSetup(); },
+  holdStep: b => { holdSec = Math.min(HOLD_MAX, Math.max(0, holdSec + Number(b.v))); save('hold', holdSec); const y = scrollY; viewHome(); window.scrollTo(0, y); },
   seatDel: b => { setup.seats.splice(Number(b.v), 1); saveSetup(); },
   seatUp: b => { const i = Number(b.v), s = setup.seats; [s[i - 1], s[i]] = [s[i], s[i - 1]]; saveSetup(); },
   seatAdd: () => openDialog(`<h1>Dodaj gracza</h1><div class="stack">${players.filter(p => !setup.seats.includes(p.id)).map(p => `<button data-act="seatPick" data-v="${esc(p.id)}">${esc(p.name)}</button>`).join('')}<button data-act="seatPick" data-v="guest">Gość (bez statystyk)</button><button data-act="botPick">Bot (przeciwnik komputerowy)</button><button class="primary" data-act="newPlayer">Nowy gracz</button>${cancelBtn}</div>`),
