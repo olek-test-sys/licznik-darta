@@ -206,3 +206,60 @@ test('miesiąc do miesiąca i cel', async () => {
   assert.equal(goalNow('avg', ms, 'p0'), 75); assert.equal(goalNow('dbl', ms, 'p0'), null);
   assert.ok(okGoal({ kind: 'avg', value: 45 })); for (const g of [null, { kind: 'x', value: 45 }, { kind: 'avg', value: 900 }, { kind: 'toString', value: 1 }]) assert.ok(!okGoal(g));
 });
+test('poprawianie lotki: zwykła zmiana, fura, zamknięcie i brakujące lotki', async () => {
+  const { amend } = await import('../docs/engine.js');
+  const ds = s => s.trim().split(/\s+/);
+  let m = mk(T + 'S20 S5 S1 S20'), r = amend(m, 0, 1, 'S20');
+  assert.deepEqual(r, { darts: ds('T20 S20 T20 S20 S5 S1 S20'), dropped: 0, added: 0, won: false });
+  const to40 = 'T20 T20 T20 M M M T19 S20 S4 M M M '; // 301 -> 40
+  m = mk(to40 + 'S20 S4 S2 S20 S20 S20', { start: 301 });
+  r = amend(m, 4, 0, 'D20'); // zamknięcie usuwa wszystko po nim
+  assert.equal(r.won, true); assert.equal(r.dropped, 5); assert.equal(replay({ ...m, darts: r.darts }).winner, 0);
+  r = amend(m, 4, 0, 'T20'); // fura w pierwszej lotce: znikają dwie lotki tej kolejki, rzuty rywala zostają jego
+  assert.equal(r.dropped, 2); assert.deepEqual(replay({ ...m, darts: r.darts }).scores, [40, 241]);
+  m = mk(to40 + 'T20 S20 S20 S20', { start: 301 }); // wpisana fura, której nie było
+  r = amend(m, 4, 0, 'S20');
+  assert.equal(r.added, 2); assert.deepEqual(replay({ ...m, darts: r.darts }).scores, [20, 241]);
+  r = amend(mk(to40 + 'T20', { start: 301 }), 4, 0, 'S20'); // nikt jeszcze nie rzucał: gracz kończy swoją kolejkę
+  assert.equal(r.added, 0); assert.equal(replay({ ...m, darts: r.darts }).turn, 0);
+});
+test('poprawianie: losowe zmiany nie przenoszą lotek do innego gracza', async () => {
+  const { amend, visitsOf } = await import('../docs/engine.js'), { botDart } = await import('../docs/bot.js');
+  let seed = 5; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647, pick = a => a[Math.floor(rnd() * a.length)];
+  for (let t = 0; t < 150; t++) {
+    const m = mk('', { start: 301, legs: 3 }); const n = 5 + Math.floor(rnd() * 70);
+    for (let i = 0; i < n; i++) m.darts.push(botDart(replay(m), m.cfg, 40, 20, rnd));
+    const st = replay(m), all = visitsOf(st), mine = all.filter(v => st.leg.visits.includes(v) || v === st.visit);
+    if (st.finished || !mine.length) continue;
+    const v = all.indexOf(pick(mine)), i = Math.floor(rnd() * all[v].darts.length), d = pick(['M', 'S20', 'T20', 'D16', 'D20', 'S1', 'D25']);
+    const r = amend(m, v, i, d), after = visitsOf(replay({ ...m, darts: r.darts }));
+    assert.equal(r.darts.length, m.darts.length - r.dropped + r.added);
+    assert.deepEqual(after.slice(0, v).map(x => x.darts), all.slice(0, v).map(x => x.darts));
+    after.forEach((x, k) => { assert.equal(x.p, all[k].p); if (k !== v) assert.ok(x.darts.every((y, j) => y === (all[k].darts[j] ?? 'M'))); });
+    if (!r.won) assert.equal(after.length, all.length);
+  }
+});
+test('uciekające lotki, fazy lega i szanse', async () => {
+  const { missKind } = await import('../docs/stats.js');
+  assert.deepEqual(['M', 'S16', 'T16', 'S8', 'D7', 'S20'].map(d => missKind(16, d)), ['out', 'single', 'other', 'near', 'near', 'other']);
+  const s = compute([{ match: mk('T20 T20 T20 T19 S20 S4 M S8 D16', { start: 301 }, 1), p: 0 }]);
+  const d20 = s.doubles.find(x => x.target === 20), d16 = s.doubles.find(x => x.target === 16);
+  assert.deepEqual(d20.miss, { single: 0, out: 1, near: 0, other: 1 }); assert.equal(d16.hits, 1);
+  assert.deepEqual(s.phases, [180, 81, 40]); assert.equal(s.firstLeg, null);
+  assert.deepEqual(s.finishes.map(f => [f.n, f.won]), [[1, 1], [0, 0], [1, 0]]);
+});
+test('bot dopasowany: wygrane wyrównują się do połowy', async () => {
+  const { botDart, nextLevel, averageRange } = await import('../docs/bot.js');
+  assert.equal(nextLevel(null, null), 30); assert.equal(nextLevel(40, { bot: 40, won: 1 }), 42); assert.equal(nextLevel(40, { bot: 60, won: 1 }), 52);
+  let seed = 3; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (const [avg, dbl] of [[25, 7], [45, 20]]) {
+    let last = null, wins = 0; const N = 200;
+    for (let g = 0; g < N; g++) {
+      const lv = Math.min(averageRange(dbl)[1], nextLevel(avg, last)), m = mk('', { start: 301 });
+      let st = replay(m), me = g % 2;
+      while (!st.finished) { m.darts.push(botDart(st, m.cfg, st.turn === me ? avg : lv, dbl, rnd)); st = replay(m); }
+      const won = st.winner === me; if (won) wins++; last = { bot: lv, won: won ? 1 : -1 };
+    }
+    assert.ok(wins / N > 0.42 && wins / N < 0.58, `średnia ${avg}: wygrane ${wins}/${N}`);
+  }
+});

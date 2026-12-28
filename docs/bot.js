@@ -29,6 +29,16 @@ export const spreadFor = (avg, dbl = usualDouble(avg)) => curve(dbl, avgs => int
 // Średnie możliwe przy danej skuteczności podwójnych: [najniższa, najwyższa]
 export const averageRange = dbl => [curve(dbl, a => a[0]), curve(dbl, a => a.at(-1))];
 
+// Poziom bota dopasowanego do gracza: startuje od jego średniej, a po każdym meczu przesuwa się o STEP,
+// w górę po wygranej gracza i w dół po przegranej, więc wygrane wyrównują się do mniej więcej połowy.
+// last: { bot: poziom w ostatnim meczu, won: 1 wygrał gracz, -1 bot, 0 ktoś inny } albo null
+const STEP = 2, DRIFT = 12;
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+export function nextLevel(avg, last) {
+  const base = clamp(avg ?? 30, 15, 85);
+  return Math.round(clamp(last ? clamp(last.bot + STEP * last.won, base - DRIFT, base + DRIFT) : base, 12, 95));
+}
+
 function landing(x, y) {
   const r = Math.hypot(x, y);
   if (r <= 6.35) return 'D25';

@@ -68,7 +68,7 @@ export function replay(match) {
       const target = cfg.doubleOut ? doubleAttempt(rem, d) : null;
       const left = rem - points(d);
       const win = left === 0 && (!cfg.doubleOut || isDouble(d));
-      if (target) v.attempts.push({ target, hit: win });
+      if (target) v.attempts.push({ target, hit: win, dart: d });
 
       if (win) {
         st.scores[p] = 0;
@@ -102,6 +102,26 @@ export function replay(match) {
     if (v.darts.length === 3) { closeVisit(); st.turn = (p + 1) % n; newVisit(); }
   }
   return st;
+}
+
+// Wszystkie rzucone kolejki po kolei, razem z rozpoczętą
+export const visitsOf = st => [...st.legs.flatMap(l => l.visits), ...(st.visit?.darts.length ? [st.visit] : [])];
+
+// Poprawia lotkę nr i w kolejce nr v (z bieżącego lega). Reszta kolejek zostaje przy swoich graczach:
+// gdy po zmianie kolejka kończy się wcześniej (fura, zamknięcie), jej nadmiarowe lotki znikają (dropped),
+// a gdy trwa dłużej, brakujące lotki to pudła (added). Zamknięcie lega usuwa wszystko, co było po nim.
+export function amend(match, v, i, dart) {
+  const all = visitsOf(replay(match)), darts = all.slice(0, v).flatMap(x => x.darts);
+  const state = () => { const st = replay({ ...match, darts }); return { closed: st.legs.reduce((a, l) => a + l.visits.length, 0), won: st.justWonLeg }; };
+  let dropped = 0, added = 0, won = false;
+  for (let k = v; k < all.length; k++) {
+    if (won) { dropped += all[k].darts.length; continue; }
+    const start = state().closed; let done = false;
+    const put = d => { darts.push(d); const s = state(); done = s.closed > start; won = done && s.won; };
+    all[k].darts.forEach((d, j) => { if (done) dropped++; else put(k === v && j === i ? dart : d); });
+    while (!done && k < all.length - 1) { put('M'); added++; }
+  }
+  return { darts, dropped, added, won };
 }
 
 // Podpowiedź zamknięcia: najłatwiejsza droga, z ulubionymi podwójnymi na końcu.

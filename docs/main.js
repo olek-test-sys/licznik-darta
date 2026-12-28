@@ -1,7 +1,7 @@
-import { replay, checkout, ownCheckout, ownDoubles, label, isValidDart } from './engine.js';
+import { amend, replay, checkout, ownCheckout, ownDoubles, label, isValidDart, visitsOf } from './engine.js';
 import { compute, lastThree, forget } from './stats.js';
-import { dartAt, inputBoard } from './dartboard.js';
-import { DOUBLE_MIN, averageRange, botDart, usualDouble } from './bot.js';
+import { ORDER, dartAt, inputBoard } from './dartboard.js';
+import { DOUBLE_MIN, averageRange, botDart, nextLevel, usualDouble } from './bot.js';
 import { TARGETS, ROUND, drillTarget, drillDone, drillStats, okDrill } from './training.js';
 import { FORM, GOALS, goalNow, months, ofPlayer, okGoal, review } from './progress.js';
 import { num, perc } from './format.js';
@@ -26,6 +26,7 @@ let current = load('current', null);
 let training = load('training', []);
 let drill = load('drill', null);
 let goals = load('goals', {}); // { id gracza: { kind: 'avg' | 'dbl', value } }
+let backup = load('backup', { at: 0, skip: 0 }); // at: mecze rozpoczęte później nie są w kopii, skip: przy ilu odłożono przypomnienie
 let drillSetup = { player: null, mode: 'all', target: 20 }, shown = 30;
 let setup = load('setup', { start: 501, doubleIn: false, doubleOut: true, mode: 'legs', legs: 3, sets: 2, seats: ['ja', 'ja2'] });
 let filter = { player: setup.seats.find(s => players.some(p => p.id === s)) ?? players[0]?.id, start: 0, last: 0 };
@@ -41,9 +42,17 @@ const myStats = seats => {
   const id = seats.find(s => players.some(p => p.id === s));
   return compute(history.filter(m => m.players.some(p => p.id === id)).slice(-10).map(match => ({ match, p: match.players.findIndex(p => p.id === id) })));
 };
+const meIn = seats => seats.find(s => players.some(p => p.id === s)) ?? '';
 function myLevel(seats) {
-  const { avg } = myStats(seats);
-  return avg === null ? 30 : Math.round(Math.min(85, Math.max(15, avg)));
+  const id = meIn(seats), m = id && history.findLast(x => x.players.some(p => p.id === id) && x.players.some(p => p.auto === id) && replay(x).finished);
+  if (!m) return nextLevel(myStats(seats).avg, null);
+  const w = m.players[replay(m).winner];
+  return nextLevel(myStats(seats).avg, { bot: m.players.find(p => p.auto === id).bot, won: w.id === id ? 1 : w.auto === id ? -1 : 0 });
+}
+// Gracz-bot dopasowany do gracza z tych miejsc. Poziom nie wychodzi poza to, co da się osiągnąć przy danych podwójnych.
+function autoBot(seats, dbl, doubleOut) {
+  const [lo, hi] = doubleOut ? averageRange(dbl) : [0, 100], bot = Math.round(Math.min(hi, Math.max(lo, myLevel(seats))));
+  return { id: null, name: `Bot ${bot}`, bot, dbl, auto: meIn(seats) };
 }
 // Miejsce bota w ustawieniach: bot:<poziom albo auto>:<skuteczność podwójnych w %>
 function usualFor(level, seats) {
@@ -82,7 +91,7 @@ function viewHome() {
   const sw = (key, title, note) => `<div class="row"><span>${title}<small>${note}</small></span><button class="switch" role="switch" aria-label="${title}" aria-checked="${s[key]}" data-act="toggle" data-k="${key}"></button></div>`;
   const step = (key, title) => `<div class="row"><span>${title}</span><span class="stepper"><button data-act="step" data-k="${key}" data-v="-1" aria-label="Mniej" ${s[key] <= 1 ? 'disabled' : ''}>−</button><b>${s[key]}</b><button data-act="step" data-k="${key}" data-v="1" aria-label="Więcej" ${s[key] >= 15 ? 'disabled' : ''}>+</button></span></div>`;
   app.innerHTML = `<div class="page">
-    ${nav('home')}<h1>Nowy mecz</h1>
+    ${nav('home')}${backupCard()}<h1>Nowy mecz</h1>
     <section>${seg('start', [[301, '301'], [501, '501']], 'big')}</section>
     <section><h2>Gracze</h2><div class="rows">${names.map((n, i) => `<div class="row"><span>${esc(n)}${isBot(s.seats[i]) ? `<small>podwójne ${parseBot(s.seats[i], s.seats).dbl}%</small>` : ''}${i === 0 && names.length > 1 ? '<small>zaczyna</small>' : ''}</span><span class="stepper">${isBot(s.seats[i]) ? `<button class="plain" data-act="botEdit" data-v="${i}" aria-label="Ustawienia: ${esc(n)}">✎</button>` : !players.some(p => p.id === s.seats[i]) ? '' : `<button class="plain" data-act="rename" data-v="${esc(s.seats[i])}" aria-label="Zmień nazwę: ${esc(n)}">✎</button>`}${i ? `<button class="plain" data-act="seatUp" data-v="${i}" aria-label="Przesuń wyżej: ${esc(n)}">↑</button>` : ''}${s.seats.some((x, j) => j !== i && !isBot(x)) ? `<button class="plain" data-act="seatDel" data-v="${i}" aria-label="Usuń z meczu: ${esc(n)}">×</button>` : ''}</span></div>`).join('')}
       ${names.length < 4 ? '<button class="row plain" style="border-radius:0" data-act="seatAdd">+ Dodaj gracza</button>' : ''}</div></section>
@@ -136,10 +145,10 @@ function drawGame() {
       if (c) hint = `${c.join() === usual.join() ? 'Zamknięcie' : 'Dla Ciebie'}<b>${c.map(label).join(' ')}</b>`; }
   }
   $('#board').innerHTML = `<div class="bar"><button data-act="quit">Zakończ</button><span>${cfg.start}, ${cfg.mode === 'sets' ? `set ${st.leg.set + 1}, leg ${st.leg.leg + 1}` : `leg ${st.leg.leg + 1}, do ${cfg.legs}`}</span><button data-act="matchStats">Średnie</button></div>
-    ${multi ? `<div class="players">${m.players.map((pl, i) => `<div class="pl ${i === p ? 'on' : ''}" ${i === p ? 'aria-current="true"' : ''}><div><span>${i === p ? '▶ ' : ''}${esc(nameOf(pl))}</span><span class="won">${String(score(i)).replaceAll(' ', '')}</span></div><div class="line"><b>${st.scores[i]}</b><span>${last(i) ? (last(i).bust ? 'fura' : '−' + last(i).scored) : ''}</span></div><small>${last(i) ? last(i).darts.map(d => (d === 'M' ? '0' : label(d))).join(' ') : '&nbsp;'}</small></div>`).join('')}</div>` : ''}
+    ${multi ? `<div class="players">${m.players.map((pl, i) => `<${isBotPlayer(pl) ? 'div' : 'button'} class="pl ${i === p ? 'on' : ''}" ${isBotPlayer(pl) ? '' : `data-act="fixList" data-v="${i}"`} ${i === p ? 'aria-current="true"' : ''}><div><span>${i === p ? '▶ ' : ''}${esc(nameOf(pl))}</span><span class="won">${String(score(i)).replaceAll(' ', '')}</span></div><div class="line"><b>${st.scores[i]}</b><span>${last(i) ? (last(i).bust ? 'fura' : '−' + last(i).scored) : ''}</span></div><small>${last(i) ? last(i).darts.map(d => (d === 'M' ? '0' : label(d))).join(' ') + (isBotPlayer(pl) ? '' : ' ✎') : '&nbsp;'}</small></${isBotPlayer(pl) ? 'div' : 'button'}>`).join('')}</div>` : ''}
     <div class="now ${held ? 'held' : ''} ${held?.bust ? 'bust' : ''}" ${held ? 'data-act="skip"' : ''}><div class="who"><span>${held ? '' : '<i>Rzuca</i> '}${esc(nameOf(m.players[p]))}</span><span>${held ? `${multi ? `Dalej: ${esc(nameOf(m.players[st.turn]))}` : 'Dalej'} ›` : multi ? '' : `${cfg.mode === 'sets' ? 'sety : legi' : 'legi'} ${score(p)}`}</span></div>
       <div class="mid"><div class="rem">${st.scores[p]}</div><div class="hint">${hint}</div></div>
-      <div class="slots">${[0, 1, 2].map(i => `<span class="${v.darts[i] ? 'in' : ''}">${v.darts[i] ? label(v.darts[i]) : ''}</span>`).join('')}<span class="sum">${v.darts.length ? '= ' + (held ? held.scored : v.before - st.scores[p]) : ''}</span></div>
+      <div class="slots">${[0, 1, 2].map(i => (!v.darts[i] ? '<button data-act="fixList" aria-label="Popraw poprzednie lotki"></button>' : isBotPlayer(m.players[p]) ? `<span class="in">${label(v.darts[i])}</span>` : `<button class="in" data-act="fix" data-v="${visitsOf(st).length - 1}" data-i="${i}" aria-label="Popraw lotkę ${label(v.darts[i])}">${label(v.darts[i])}</button>`)).join('')}<span class="sum">${v.darts.length ? '= ' + (held ? held.scored : v.before - st.scores[p]) : ''}</span></div>
       <div class="live"><span>Ostatnie 3 lotki <b>${lastThree(m, p, st) ?? '–'}</b></span><span>Średnia meczu <b>${num(mine.avg)}</b></span></div></div>`;
   const keys = $('#keys'), botTurn = !st.finished && isBotPlayer(m.players[st.turn]);
   keys.classList.toggle('wait', botTurn);
@@ -187,6 +196,32 @@ function throwDart(d, byBot = false) {
   drawGame();
   if (st.justWonLeg) showWin(st);
 }
+// ---------- poprawianie jednej lotki ----------
+let fixing = null; // { v: numer kolejki, i: numer lotki, mod }
+const slotBtns = (x, v) => x.darts.map((d, i) => `<button class="in" data-act="fix" data-v="${v}" data-i="${i}">${label(d)}</button>`).join('');
+function fixList(only) {
+  const st = replay(current), all = visitsOf(st), rows = [];
+  current.players.forEach((pl, p) => {
+    if (isBotPlayer(pl) || (only !== undefined && Number(only) !== p)) return;
+    const now = st.visit?.darts.length && st.visit.p === p ? st.visit : null, last = st.leg.visits.filter(x => x.p === p).at(-1);
+    for (const [x, t] of [[now, 'teraz'], [last, 'poprzednia kolejka']]) if (x) rows.push(`<div><h2>${esc(nameOf(pl))}<small class="note">${t}${x.bust ? ', fura' : ''}</small></h2><div class="slots three">${slotBtns(x, all.indexOf(x))}</div></div>`);
+  });
+  openDialog(`<h1>Popraw lotkę</h1><p class="note">${rows.length ? 'Dotknij lotki, która jest wpisana źle.' : 'W tym legu nie ma jeszcze lotek do poprawienia.'}</p><div class="stack">${rows.join('')}${cancelBtn}</div>`);
+}
+function fixDialog() {
+  const x = visitsOf(replay(current))[fixing.v], md = fixing.mod, key = (d, t, off) => `<button data-act="fixPick" data-v="${d}" ${off ? 'disabled' : ''}>${t}</button>`;
+  openDialog(`<h1>Zamiast ${label(x.darts[fixing.i])} wpisz</h1><p class="note">${esc(nameOf(current.players[x.p]))}, ${fixing.i + 1}. lotka kolejki</p><div class="stack"><div class="seg">${[['S', 'Pojedyncza'], ['D', 'Double'], ['T', 'Triple']].map(([v, t]) => `<button data-act="fixMod" data-v="${v}" aria-pressed="${md === v}">${t}</button>`).join('')}</div>
+    <div class="fixpad">${Array.from({ length: 20 }, (_, i) => key(md + (i + 1), (md === 'S' ? '' : md) + (i + 1))).join('')}</div><div class="fixpad rest">${key('S25', '25')}${key('D25', '50')}${key('M', 'Pudło')}</div>${cancelBtn}</div>`);
+}
+function applyFix(r) {
+  const edited = fixing.v; fixing = null; dlg.close(); release();
+  current.darts = r.darts; save('current', current); mod = 'S';
+  const st = replay(current), all = visitsOf(st);
+  if (!st.justWonLeg && !st.visit.darts.length && edited === all.length - 1) hold(all.at(-1), holdSec * 1000);
+  drawGame();
+  if (st.justWonLeg) showWin(st);
+  else if (r.added) toast(`Brakujące lotki tej kolejki (${r.added}) to na razie pudła. Popraw je tak samo.`, 'info', 4500);
+}
 function summary(m, live = true) {
   const all = m.players.map((_, p) => compute([{ match: m, p }]));
   const row = (t, f) => `<tr><td>${t}</td>${all.map(s => `<td>${f(s)}</td>`).join('')}</tr>`;
@@ -214,7 +249,7 @@ function showWin(st) {
   const vs = leg.visits.filter(v => v.p === w), darts = vs.reduce((a, v) => a + v.darts.length, 0);
   const who = esc(nameOf(current.players[w]));
   openDialog(`<div class="winbox"><h1>${st.finished ? 'Mecz' : st.justWonSet ? 'Set' : 'Leg'} dla: ${who}</h1><p class="note">Zamknięcie ${vs.at(-1).before}, leg w ${darts} ${darts === 1 ? 'lotce' : 'lotkach'}</p>${st.finished ? reviewHtml(current) : ''}${summary(current, !st.finished)}</div>
-    <div class="stack">${st.finished ? '<button class="primary go" data-act="finish">Zapisz mecz</button><button data-act="rematch">Zapisz i zagraj rewanż</button>' : '<button class="primary go" data-act="close">Następny leg</button>'}
+    <div class="stack">${st.finished ? `<button class="primary go" data-act="finish">Zapisz mecz</button><button data-act="rematch">Zapisz i zagraj rewanż${current.players.length > 1 ? `<small class="note">zaczyna ${esc(nameOf(current.players[1]))}</small>` : ''}</button>` : '<button class="primary go" data-act="close">Następny leg</button>'}
     <button class="plain" data-act="undo">Cofnij ostatnią lotkę</button></div>`, st.finished);
   guardUntil = Date.now() + 500;
 }
@@ -239,13 +274,13 @@ function botDialog() {
   const lvl = (v, t, cls = '') => `<button class="${cls}" data-act="botLevel" data-v="${v}" aria-pressed="${f.level === v}">${t}</button>`;
   openDialog(`<h1>Ustawienia bota</h1><div class="stack botset"><div><h2>Średnia na kolejkę</h2>${lvl('auto', `Na moim poziomie (teraz ${myLevel(setup.seats)})`, 'wide')}<div class="levels">${[20, 25, 30, 35, 40, 50, 60, 80].map(n => lvl(String(n), n)).join('')}</div></div>
     <div><label for="dbl"><h2>Skuteczność na podwójnych <output id="dblOut">${f.dbl}%</output></h2></label><input type="range" id="dbl" min="${DOUBLE_MIN}" max="100" step="1" value="${f.dbl}">
-    <p class="note">${mine ? 'Twój poziom' : 'Typowo przy tej średniej'}: ${usual}%.${setup.doubleOut ? '' : ' Teraz kończenie na podwójnej jest wyłączone, więc to ustawienie nie działa.'}</p><p class="note" id="dblNote">${reachNote(f)}</p></div>
+    <p class="note">${mine ? 'Po Twojej wygranej bot gra o 2 punkty lepiej, po przegranej o 2 słabiej, żebyś wygrywał mniej więcej co drugi mecz.</p><p class="note">Twoje podwójne' : 'Typowo przy tej średniej'}: ${usual}%.${setup.doubleOut ? '' : ' Teraz kończenie na podwójnej jest wyłączone, więc to ustawienie nie działa.'}</p><p class="note" id="dblNote">${reachNote(f)}</p></div>
     <button class="primary go" data-act="botSave">${f.index === null ? 'Dodaj bota' : 'Zapisz'}</button>${cancelBtn}</div>`);
 }
 document.addEventListener('input', e => { if (e.target.id === 'dbl') { botForm.dbl = Number(e.target.value); $('#dblOut').textContent = botForm.dbl + '%'; $('#dblNote').textContent = reachNote(botForm); } });
 function startMatch() {
   const names = seatNames(setup.seats), { seats, ...cfg } = setup;
-  const seat = (id, i) => { if (!isBot(id)) return { id: id === 'guest' ? null : id, name: names[i] }; const b = parseBot(id, seats), bot = b.level === 'auto' ? myLevel(seats) : Number(b.level); return { id: null, name: `Bot ${bot}`, bot, dbl: b.dbl }; };
+  const seat = (id, i) => { if (!isBot(id)) return { id: id === 'guest' ? null : id, name: names[i] }; const b = parseBot(id, seats), bot = Number(b.level); if (b.level === 'auto') return autoBot(seats, b.dbl, cfg.doubleOut); return { id: null, name: `Bot ${bot}`, bot, dbl: b.dbl }; };
   current = { id: uid(), startedAt: Date.now(), cfg, darts: [], players: seats.map(seat) };
   save('current', current); navigator.storage?.persist?.();
   go('gra');
@@ -300,6 +335,38 @@ function setGoal(g) {
   if (!save('goals', next)) return;
   goals = next; dlg.close(); const y = scrollY; viewStats(); window.scrollTo(0, y);
 }
+// ---------- gdzie uciekają lotki, forma w legu, szanse ----------
+const LEAKS = [['single', 'Pojedyncza tej samej liczby'], ['out', 'Pudło'], ['near', 'Sąsiednie pola'], ['other', 'Inne pola']];
+const bar = (t, share, txt) => `<div class="leak"><span>${t}</span><b>${txt}</b><span class="track"><i style="width:${share}%"></i></span></div>`;
+function leaksHtml(doubles) {
+  const known = doubles.filter(d => d.target !== 25), total = known.reduce((a, d) => a + d.attempts, 0);
+  if (total < 10) return '';
+  const all = { attempts: total, hits: known.reduce((a, d) => a + d.hits, 0), miss: Object.fromEntries(LEAKS.map(([k]) => [k, known.reduce((a, d) => a + d.miss[k], 0)])) };
+  const tabs = [['Wszystkie', all], ...known.filter(d => d.attempts >= 5).sort((a, b) => b.attempts - a.attempts).slice(0, 8).map(d => ['D' + d.target, d])];
+  const says = x => { const { single, out, near } = x.miss, top = Math.max(single, out, near);
+    if (x.attempts - x.hits < 5 || [single, out, near].filter(n => n === top).length > 1) return '';
+    return top === single ? 'Najczęściej lotka ląduje za blisko środka tarczy.' : top === out ? 'Najczęściej lotka mija tarczę po zewnętrznej.' : 'Najczęściej lotka ucieka w bok.'; };
+  const beside = t => { const i = ORDER.indexOf(t); return `Sąsiednie pola (${ORDER[(i + 19) % 20]} i ${ORDER[(i + 1) % 20]})`; };
+  return `<section class="hits"><h2>Gdzie uciekają lotki na podwójnych</h2><div class="chips">${tabs.map(([t], i) => `<button data-act="hitsOf" data-v="${i}" aria-pressed="${!i}">${t}</button>`).join('')}</div>
+    ${tabs.map(([, x], i) => `<div class="hitmap" ${i ? 'hidden' : ''}>${[['Trafiona', x.hits], ...LEAKS.map(([k, t]) => [x.target && k === 'single' ? `Pojedyncza ${x.target}` : x.target && k === 'near' ? beside(x.target) : t, x.miss[k]])].map(([t, n]) => bar(t, (n / x.attempts) * 100, `${n} z ${x.attempts} (${perc((n / x.attempts) * 100)})`)).join('')}<p class="note">${says(x)}</p></div>`).join('')}
+    <p class="note">Aplikacja zakłada, że przy 32 celujesz w D16, przy 40 w D20 i tak dalej.</p></section>`;
+}
+const PHASES = start => ['Początek', 'Środek', 'Końcówka'].map((t, i) => [t, start ? [`${start} do ${Math.floor((start * 2) / 3) + 1}`, `${Math.floor((start * 2) / 3)} do ${Math.floor(start / 3) + 1}`, `od ${Math.floor(start / 3)} w dół`][i] : ['pierwsza', 'druga', 'ostatnia'][i] + ' jedna trzecia punktów']);
+function phasesTable(m) {
+  const all = m.players.map((_, p) => compute([{ match: m, p }]));
+  if (!all.some(s => s.visits)) return '';
+  const row = (t, note, f) => (all.every(s => f(s) === null) ? '' : `<tr><td>${t}<small class="note">${note}</small></td>${all.map(s => `<td>${num(f(s))}</td>`).join('')}</tr>`);
+  return `<section><h2>Forma w trakcie meczu</h2><table class="months"><thead><tr><th>średnia</th>${m.players.map(p => `<th>${esc(nameOf(p))}</th>`).join('')}</tr></thead><tbody>${PHASES(m.cfg.start).map(([t, n], i) => row(t, n, s => s.phases[i])).join('')}${row('Pierwszy leg', 'cały', s => s.firstLeg)}${row('Ostatni leg', 'cały', s => s.lastLeg)}</tbody></table></section>`;
+}
+
+// ---------- kopia danych ----------
+const BACKUP_EVERY = 10;
+const unsaved = () => history.filter(m => m.startedAt > backup.at).length;
+const setBackup = b => { backup = b; save('backup', b); };
+function backupCard() {
+  const n = unsaved();
+  return n < backup.skip + BACKUP_EVERY ? '' : `<section class="remind"><h2>${plural(n, 'mecz', 'mecze', 'meczów')} bez kopii</h2><p class="note">Wyniki są tylko w tym telefonie. Kopia ochroni je, gdy go zgubisz albo wyczyścisz przeglądarkę.</p><div><button class="primary" data-act="${canSend() ? 'send' : 'export'}">${canSend() ? 'Wyślij kopię' : 'Zapisz kopię'}</button><button data-act="backupLater">Później</button></div></section>`;
+}
 function viewStats() {
   if (!players.some(p => p.id === filter.player)) filter.player = players[0]?.id;
   let ms = [...history, ...(current ? [current] : [])].filter(m => m.players.some(p => p.id === filter.player) && (!filter.start || m.cfg.start === filter.start));
@@ -315,10 +382,13 @@ function viewStats() {
     ${advice ? `<p>${advice}</p>` : ''}
     ${goalHtml(filter.player)}${monthsHtml(filter.player)}
     ${s.doubles.length ? `<section><h2>Każda podwójna osobno</h2><p class="note" style="margin:-6px 0 8px">Od najczęściej trafianej. Pasek pokazuje liczbę trafień.</p>${s.doubles.map(d => `<div class="dbl-row"><b>${dn(d.target)}</b><span class="track"><i style="width:${b ? (d.hits / b.hits) * 100 : 0}%"></i></span><span>${d.hits} z ${d.attempts} (${perc(d.pct)})</span></div>`).join('')}</section>` : ''}
+    ${leaksHtml(s.doubles)}
     <section><h2>Forma w kolejnych meczach</h2>${trendChart(s.trend)}</section>
     <section><h2>Gdzie trafiasz</h2>${board(s.regions, s.darts)}</section>
     <section><h2>Ile punktów dają Twoje kolejki</h2>${columns(s.spread.map(x => ({ name: x.name, value: x.n, text: String(x.n), tip: `Kolejki za ${x.name} punktów: ${x.n} z ${s.visits}, czyli ${perc((x.n / s.visits) * 100)}` })), 'punkty w kolejce')}</section>
     <section><h2>Średnia w kolejnych kolejkach lega</h2>${columns(s.byVisit.map((x, i) => ({ name: i === 10 ? '11+' : String(i + 1), value: x.avg, text: num(x.avg, 0), tip: `${i === 10 ? 'Od 11. kolejki' : `${i + 1}. kolejka`}: średnio ${num(x.avg)}, liczba kolejek: ${x.n}` })), 'numer kolejki w legu')}</section>
+    <section><h2>Forma w trakcie meczu</h2><div class="rows">${PHASES().map(([t, n], i) => kv(t + ' lega', num(s.phases[i]), n)).join('')}${s.firstLeg === null ? '' : kv('Pierwszy leg meczu', num(s.firstLeg), 'mecze z co najmniej 2 legami') + kv('Ostatni leg meczu', num(s.lastLeg))}</div></section>
+    ${s.finishes.some(f => f.n) ? `<section><h2>Szanse na zamknięcie</h2><p class="note" style="margin:-6px 0 8px">Kolejki, które dało się skończyć trzema lotkami, i ile z nich zamknęło lega.</p>${s.finishes.filter(f => f.n).map(f => bar(`Zostało ${f.lo}–${f.hi}`, f.pct, `${f.won} z ${f.n} (${perc(f.pct)})`)).join('')}</section>` : ''}
     <section><h2>Kończenie legów</h2><div class="rows">${s.chances ? kv('Wykorzystane szanse', perc(s.chancePct), 'wygrane legi, w których rzucałeś na podwójną') : ''}${kv('Lotki na trafioną podwójną', num(s.dartsPerDouble))}${kv('Najwyższe zamknięcie', s.highCheckout ?? '–')}${s.variants.map(v => kv(`Lotki na wygrany leg ${v.name}`, num(v.avg, 0), `najlepszy: ${dartsTxt(v.best)}, wygrane: ${v.won}`)).join('')}</div></section>
     <section><h2>Punktowanie</h2><div class="rows">${kv('Najlepsza kolejka', s.bestVisit)}${s.bands.map(([k, n]) => kv(`Kolejki ${k}`, n)).join('')}</div></section>
     <section><h2>Celność</h2><div class="rows">${kv('Najczęściej trafiane pola', s.topSectors.map(x => `${x.sector}: ${perc(x.pct)}`).join(', ') || '–')}${kv('Lotki w potrójnych', perc(s.treblePct))}${kv('Pudła', perc(s.missPct))}${kv('Kolejki z furą', perc(s.bustPct))}</div></section>
@@ -328,8 +398,8 @@ function viewStats() {
     <div class="seg">${chip('start', 0, 'Wszystkie')}${chip('start', 501, '501')}${chip('start', 301, '301')}</div>
     <div class="seg">${chip('last', 0, 'Cała historia')}${chip('last', 10, 'Ostatnie 10 meczów')}</div></div>
     ${body}
-    <section><h2>Dane</h2><div class="stack"><button data-act="rename">Zmień nazwę gracza</button>${players.length > 1 ? `<button data-act="delPlayer">Usuń gracza: ${esc(players.find(p => p.id === filter.player).name)}</button>` : ''}<button data-act="export">Zapisz kopię danych</button><button data-act="import">Wczytaj kopię danych</button><button class="danger" data-act="clear">Wyczyść statystyki</button></div>
-    <p class="note" style="margin-top:10px">Wyniki są tylko w tym telefonie. Zapisz kopię, zanim go zmienisz lub wyczyścisz dane przeglądarki.</p></section></div>`;
+    <section><h2>Dane</h2><div class="stack"><button data-act="rename">Zmień nazwę gracza</button>${players.length > 1 ? `<button data-act="delPlayer">Usuń gracza: ${esc(players.find(p => p.id === filter.player).name)}</button>` : ''}${canSend() ? '<button data-act="send">Wyślij kopię (Dysk, e-mail)</button>' : ''}<button data-act="export">Zapisz kopię danych</button><button data-act="import">Wczytaj kopię danych</button><button class="danger" data-act="clear">Wyczyść statystyki</button></div>
+    <p class="note" style="margin-top:10px">Wyniki są tylko w tym telefonie. ${backup.at ? `Ostatnia kopia: ${when(backup.made)}. Mecze od tego czasu: ${unsaved()}.` : 'Nie masz jeszcze kopii.'}</p></section></div>`;
 }
 // ---------- historia meczów ----------
 const when = t => new Date(t).toLocaleString('pl-PL', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -355,7 +425,7 @@ function viewMatch(id) {
   const cell = v => (v ? `<td title="${v.darts.map(label).join(', ')}">${v.bust ? 'fura' : v.scored}<small>${v.darts.map(d => (d === 'M' ? '0' : label(d))).join(' ')}</small></td><td>${v.after}</td>` : '<td></td><td></td>');
   app.innerHTML = `<div class="page">${nav('history')}<div><h1>${st.finished ? `Wygrywa ${esc(nameOf(m.players[st.winner]))}` : 'Mecz niedokończony'}</h1>
     <p class="note">${when(m.startedAt)}, ${c.start}, ${c.mode === 'sets' ? `wygrane sety: ${c.sets}, wygrane legi w secie: ${c.legs}` : `do ${c.legs === 1 ? '1 wygranego lega' : `${c.legs} wygranych legów`}`}, ${c.doubleOut ? 'koniec na podwójnej' : 'koniec dowolny'}${c.doubleIn ? ', start od podwójnej' : ''}</p>${summary(m, false)}</div>
-    ${matchBoards(m)}
+    ${phasesTable(m)}${matchBoards(m)}
     <section><h2>Legi</h2><div class="stack">${legs.map((l, i) => {
       const by = m.players.map((_, p) => l.visits.filter(v => v.p === p)), n = Math.max(...by.map(x => x.length));
       return `<details><summary><span>${c.mode === 'sets' ? `Set ${l.set + 1}, leg ${l.leg + 1}` : `Leg ${i + 1}`}</span><span class="note">${l.winner === null ? 'przerwany' : `${esc(nameOf(m.players[l.winner]))}, ${dartsTxt(by[l.winner].reduce((a, v) => a + v.darts.length, 0))}`}</span></summary>
@@ -399,11 +469,27 @@ function endDrill() {
   setTimeout(() => openDialog(`<h1>${record ? 'Nowy rekord!' : full ? 'Runda ukończona' : 'Trening zapisany'}</h1><p class="note">Trafione podwójne: ${hits} z ${d.hits.length}, czyli ${perc((hits / d.hits.length) * 100)}.${full && before.best !== null ? ` Poprzednia najlepsza runda: ${before.best}.` : ''}</p><div class="stack"><button class="primary go" data-act="close">Dobrze</button></div>`), 60);
 }
 
+const copyText = () => JSON.stringify({ app: 'licznik-darta', version: 1, players, training, goals, history: [...history, ...(current?.darts.length ? [current] : [])] });
+const copyName = ext => `dart-kopia-${new Date().toLocaleDateString('sv')}.${ext}`;
+// Trwający mecz jest w kopii tylko częściowo, więc dalej liczy się jako niezapisany.
+function backupDone() {
+  setBackup({ at: current ? current.startedAt - 1 : Date.now(), made: Date.now(), skip: 0 });
+  if (dlg.open) return;
+  const y = scrollY; if (location.hash === '#statystyki') viewStats(); else if (!location.hash.slice(1)) viewHome(); else return;
+  window.scrollTo(0, y);
+}
+// Okno udostępniania w Chrome nie przyjmuje plików .json, dlatego wysyłana kopia ma końcówkę .txt
+const canSend = () => { try { return !!navigator.canShare?.({ files: [new File(['{}'], 'k.txt', { type: 'text/plain' })] }); } catch { return false; } };
+async function sendCopy() {
+  try { await navigator.share({ files: [new File([copyText()], copyName('txt'), { type: 'text/plain' })] }); backupDone(); toast('Kopia przekazana', 'info', 2000); }
+  catch (e) { if (e.name !== 'AbortError') exportData(); }
+}
 function exportData() {
-  const blob = new Blob([JSON.stringify({ app: 'licznik-darta', version: 1, players, training, goals, history: [...history, ...(current?.darts.length ? [current] : [])] })], { type: 'application/json' });
+  const blob = new Blob([copyText()], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-  a.download = `dart-kopia-${new Date().toLocaleDateString('sv')}.json`; a.click();
+  a.download = copyName('json'); a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  backupDone();
 }
 const okMatch = m => m && typeof m.id === 'string' && Number.isFinite(m.startedAt) && [301, 501].includes(m.cfg?.start) && ['legs', 'sets'].includes(m.cfg.mode)
   && m.cfg.legs >= 1 && m.cfg.sets >= 1 && Array.isArray(m.players) && m.players.length >= 1 && m.players.length <= 4
@@ -429,6 +515,7 @@ $('#file').addEventListener('change', async e => {
     history = merged;
     // nazwy z kopii wygrywają, bo zwykle wczytuje się ją na nowym telefonie
     players = [...players.map(p => d.players.find(x => x.id === p.id) ?? p), ...d.players.filter(x => !players.some(p => p.id === x.id))].map(({ id, name }) => ({ id, name }));
+    if (history.every(m => d.history.some(x => x.id === m.id))) setBackup({ at: current ? current.startedAt - 1 : Date.now(), made: f.lastModified || Date.now(), skip: 0 });
     save('players', players); viewStats(); toast(`Wczytano mecze: ${added.length + restored}`, 'info', 2500);
   } catch { toast('To nie jest poprawna kopia danych.', 'info', 3000); }
 });
@@ -453,6 +540,16 @@ const actions = {
   botLevel: b => { botForm.level = b.v; botForm.dbl = usualFor(b.v, setup.seats); botDialog(); },
   botSave: () => { const f = botForm, seat = `bot:${f.level}:${f.dbl}`; if (f.index === null) setup.seats.push(seat); else setup.seats[f.index] = seat; dlg.close(); saveSetup(); },
   skip: () => { release(); drawGame(); },
+  fixList: b => fixList(b.v),
+  fix: b => { const v = Number(b.v), i = Number(b.i), d = visitsOf(replay(current))[v]?.darts[i]; if (!d) return; fixing = { v, i, mod: d === 'M' || d.endsWith('25') ? 'S' : d[0] }; fixDialog(); },
+  fixMod: b => { fixing.mod = b.v; fixDialog(); },
+  fixPick: b => {
+    const r = amend(current, fixing.v, fixing.i, b.v); if (!r.dropped) return applyFix(r);
+    fixing.result = r;
+    openDialog(`<h1>${r.won ? 'Ta lotka kończy leg' : 'Ta zmiana skraca kolejkę'}</h1><p class="note">Po zmianie na ${label(b.v)} ${plural(r.dropped, 'późniejsza lotka zniknie', 'późniejsze lotki znikną', 'późniejszych lotek zniknie')}. Tego nie da się cofnąć.</p><div class="stack"><button class="primary go" data-act="fixSure">Zmień</button>${cancelBtn}</div>`);
+  },
+  fixSure: () => applyFix(fixing.result),
+  send: sendCopy, backupLater: () => { setBackup({ ...backup, skip: unsaved() }); viewHome(); },
   newPlayer: () => nameForm('Nowy gracz', 'new'),
   rename: b => { renaming = b.v ?? filter.player; nameForm('Zmień nazwę gracza', 'rename', players.find(p => p.id === renaming)?.name); },
   start: () => (current?.darts.length ? openDialog(`<h1>Masz niedokończony mecz</h1><p class="note">Rozpoczęcie nowego zakończy go. Rzucone kolejki zostaną w statystykach.</p><div class="stack"><button class="primary go" data-act="startNow">Rozpocznij nowy</button>${cancelBtn}</div>`) : actions.startNow()),
@@ -465,7 +562,7 @@ const actions = {
   quit: () => openDialog(`<h1>Zakończyć mecz?</h1><div class="stack"><button class="primary go" data-act="pause">Dokończę później</button><button data-act="finish">Zakończ i zachowaj w statystykach</button><button class="danger" data-act="discard">Usuń ten mecz</button><button class="plain" data-act="close">Wróć do gry</button></div>`),
   pause: () => { dlg.close(); go(''); },
   finish: () => { if (archive()) { dlg.close(); go(''); } },
-  rematch: () => { const { cfg, players: ps } = current; if (!archive()) return; dlg.close(); current = { id: uid(), startedAt: Date.now(), cfg, darts: [], players: ps }; save('current', current); viewGame(); },
+  rematch: () => { const { cfg, players: ps } = current; if (!archive()) return; dlg.close(); const next = ps.map(p => (p.auto ? { ...autoBot([p.auto], p.dbl, cfg.doubleOut) } : p)); current = { id: uid(), startedAt: Date.now(), cfg, darts: [], players: [...next.slice(1), next[0]] }; save('current', current); viewGame(); },
   discard: () => { current = null; save('current', null); dlg.close(); go(''); },
   hitsOf: b => { document.querySelectorAll('.hits .chips button').forEach((x, i) => x.setAttribute('aria-pressed', i === Number(b.v))); document.querySelectorAll('.hitmap').forEach((x, i) => { x.hidden = i !== Number(b.v); }); },
   openMatch: b => go('mecz-' + b.v), more: () => { shown += 30; const y = scrollY; viewHistory(); window.scrollTo(0, y); },
@@ -491,7 +588,7 @@ const actions = {
     filter.player = players[0].id; dlg.close(); viewStats(); window.scrollTo(0, 0); toast('Gracz usunięty', 'info', 2000);
   },
   clear: () => { const n = esc(players.find(p => p.id === filter.player)?.name ?? ''); openDialog(`<h1>Wyczyścić statystyki?</h1><p class="note">Znikną mecze i wyniki treningów. Tego nie da się cofnąć bez kopii danych. Nazwy graczy zostaną${current?.darts.length ? ', trwający mecz też' : ''}.</p><div class="stack"><button data-act="export">Najpierw zapisz kopię</button><button class="danger" data-act="clearNow" data-v="one">Wyczyść tylko: ${n}</button><button class="danger" data-act="clearNow" data-v="all">Wyczyść wszystkich graczy</button>${cancelBtn}</div>`); },
-  clearNow: b => { const h = b.v === 'all' ? [] : forget(history, filter.player); if (!save('history', h)) return; history = h; training = b.v === 'all' ? [] : training.filter(t => t.player !== filter.player); save('training', training); dlg.close(); viewStats(); window.scrollTo(0, 0); toast('Statystyki wyczyszczone', 'info', 2000); },
+  clearNow: b => { const h = b.v === 'all' ? [] : forget(history, filter.player); if (!save('history', h)) return; history = h; training = b.v === 'all' ? [] : training.filter(t => t.player !== filter.player); save('training', training); setBackup({ ...backup, skip: 0 }); dlg.close(); viewStats(); window.scrollTo(0, 0); toast('Statystyki wyczyszczone', 'info', 2000); },
   goal: () => { goalForm = { ...(goals[filter.player] ?? { kind: 'avg', value: goalDefault('avg') }) }; goalDialog(); },
   goalKind: b => { if (b.v === goalForm.kind) return; const g = goals[filter.player]; goalForm = g?.kind === b.v ? { ...g } : { kind: b.v, value: goalDefault(b.v) }; goalDialog(); },
   goalSave: () => setGoal({ ...goalForm }), goalDrop: () => setGoal(null),

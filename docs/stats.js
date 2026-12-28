@@ -1,4 +1,14 @@
-import { replay, sector } from './engine.js';
+import { ORDER } from './dartboard.js';
+import { checkout, replay, sector } from './engine.js';
+
+// Gdzie ląduje lotka, która miała trafić w podwójną
+export function missKind(target, dart) {
+  if (dart === 'M') return 'out';
+  if (sector(dart) === target) return dart[0] === 'S' ? 'single' : 'other';
+  const i = ORDER.indexOf(target);
+  return [ORDER[(i + 1) % 20], ORDER[(i + 19) % 20]].includes(sector(dart)) ? 'near' : 'other';
+}
+const CHANCES = [[2, 40], [41, 100], [101, 170]];
 
 // Średnia na kolejkę = punkty / lotki * 3. Fura to 0 punktów i pełna kolejka (3 lotki).
 const visitDarts = v => (v.bust ? 3 : v.darts.length);
@@ -28,6 +38,8 @@ export function compute(picks) {
   const regions = {}, byVisit = [];
   let matches = 0, matchesWon = 0, legs = 0, legsWon = 0, highCheckout = null;
   let chances = 0, chancesWon = 0;
+  const phases = [[], [], []], firstLeg = [], lastLeg = []; // leg podzielony na trzy równe części punktów
+  const finishes = CHANCES.map(([lo, hi]) => ({ lo, hi, n: 0, won: 0 }));
 
   for (const { match, p } of picks) {
     const st = replay(match), mine = [], mineFirst = [];
@@ -50,6 +62,14 @@ export function compute(picks) {
         if (match.cfg.doubleOut) highCheckout = Math.max(highCheckout ?? 0, last.before);
       }
     }
+    for (const v of mine) {
+      phases[Math.min(2, Math.floor(((match.cfg.start - v.before) * 3) / match.cfg.start))].push(v);
+      if (!match.cfg.doubleOut || !v.openedBefore || !checkout(v.before, 3)) continue;
+      const f = finishes.find(x => v.before >= x.lo && v.before <= x.hi);
+      f.n++; if (v.checkout) f.won++;
+    }
+    const whole = st.legs.filter(l => l.winner !== null);
+    if (whole.length > 1) { firstLeg.push(...whole[0].visits.filter(v => v.p === p)); lastLeg.push(...whole.at(-1).visits.filter(v => v.p === p)); }
     visits.push(...mine);
     first.push(...mineFirst);
     if (mine.length) trend.push({ date: match.startedAt, avg: average(mine), first: average(mineFirst) });
@@ -62,8 +82,8 @@ export function compute(picks) {
       if (d !== 'M') sectors.set(sector(d), (sectors.get(sector(d)) || 0) + 1);
     }
     for (const a of v.attempts) {
-      const x = doubles.get(a.target) || { target: a.target, attempts: 0, hits: 0 };
-      x.attempts++; if (a.hit) x.hits++;
+      const x = doubles.get(a.target) || { target: a.target, attempts: 0, hits: 0, miss: { single: 0, out: 0, near: 0, other: 0 } };
+      x.attempts++; if (a.hit) x.hits++; else x.miss[missKind(a.target, a.dart)]++;
       doubles.set(a.target, x);
     }
   }
@@ -89,6 +109,8 @@ export function compute(picks) {
     topSectors: [...sectors].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([s, n]) => ({ sector: s, pct: pct(n, darts) })),
     variants: [...variants].map(([name, a]) => ({ name, won: a.length, best: Math.min(...a), avg: mean(a) })),
     trend, regions,
+    phases: phases.map(average), firstLeg: average(firstLeg), lastLeg: average(lastLeg),
+    finishes: finishes.map(f => ({ ...f, pct: pct(f.won, f.n) })),
     byVisit: byVisit.map(vs => ({ avg: average(vs), n: vs.length })),
     spread: [0, 20, 40, 60, 80, 100].map(lo => ({ name: lo === 100 ? '100+' : `${lo}–${lo + 19}`, n: visits.filter(v => v.scored >= lo && (lo === 100 || v.scored < lo + 20)).length })),
   };
