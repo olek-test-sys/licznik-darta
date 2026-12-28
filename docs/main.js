@@ -1,7 +1,7 @@
 import { amend, replay, checkout, ownCheckout, ownDoubles, label, isValidDart, visitsOf } from './engine.js';
 import { compute, lastThree, forget } from './stats.js';
 import { ORDER, dartAt, inputBoard } from './dartboard.js';
-import { DOUBLE_MIN, averageRange, botDart, nextLevel, usualDouble } from './bot.js';
+import { DOUBLE_MIN, averageRange, botDart, usualDouble } from './bot.js';
 import { TARGETS, ROUND, drillTarget, drillDone, drillStats, okDrill } from './training.js';
 import { FORM, GOALS, goalNow, months, ofPlayer, okGoal, review } from './progress.js';
 import { num, perc } from './format.js';
@@ -37,19 +37,15 @@ let input = load('input', 'keys'); // 'keys' albo 'board'
 
 const nameOf = pl => players.find(x => x.id === pl.id)?.name ?? pl.name;
 const isBot = s => s.startsWith('bot:');
-// Poziom bota 'na moim poziomie': średnia pierwszego gracza z profilem z 10 ostatnich meczów
+// Bot z moją średnią: średnia pierwszego gracza z profilem z 10 ostatnich meczów
 const myStats = seats => {
   const id = seats.find(s => players.some(p => p.id === s));
   return compute(history.filter(m => m.players.some(p => p.id === id)).slice(-10).map(match => ({ match, p: match.players.findIndex(p => p.id === id) })));
 };
 const meIn = seats => seats.find(s => players.some(p => p.id === s)) ?? '';
-function myLevel(seats) {
-  const id = meIn(seats), m = id && history.findLast(x => x.players.some(p => p.id === id) && x.players.some(p => p.auto === id) && replay(x).finished);
-  if (!m) return nextLevel(myStats(seats).avg, null);
-  const w = m.players[replay(m).winner];
-  return nextLevel(myStats(seats).avg, { bot: m.players.find(p => p.auto === id).bot, won: w.id === id ? 1 : w.auto === id ? -1 : 0 });
-}
-// Gracz-bot dopasowany do gracza z tych miejsc. Poziom nie wychodzi poza to, co da się osiągnąć przy danych podwójnych.
+const LEVEL_MIN = 15, LEVEL_MAX = 100;
+const myLevel = seats => Math.round(Math.min(LEVEL_MAX, Math.max(LEVEL_MIN, myStats(seats).avg ?? 30)));
+// Gracz-bot ze średnią gracza z tych miejsc. Poziom nie wychodzi poza to, co da się osiągnąć przy danych podwójnych.
 function autoBot(seats, dbl, doubleOut) {
   const [lo, hi] = doubleOut ? averageRange(dbl) : [0, 100], bot = Math.round(Math.min(hi, Math.max(lo, myLevel(seats))));
   return { id: null, name: `Bot ${bot}`, bot, dbl, auto: meIn(seats) };
@@ -61,7 +57,7 @@ function usualFor(level, seats) {
   return Math.max(DOUBLE_MIN, s.attempts >= 20 ? Math.round(s.doublePct) : usualDouble(myLevel(seats)));
 }
 function parseBot(seat, seats) { const [, level, dbl] = seat.split(':'); return { level, dbl: dbl ? Number(dbl) : usualFor(level, seats) }; }
-const seatNames = seats => { let g = 0; const many = seats.filter(s => s === 'guest').length > 1; return seats.map(s => (isBot(s) ? (s.startsWith('bot:auto') ? 'Bot na moim poziomie' : `Bot ${s.split(':')[1]}`) : s === 'guest' ? (many ? `Gość ${++g}` : 'Gość') : players.find(p => p.id === s)?.name)); };
+const seatNames = seats => { let g = 0; const many = seats.filter(s => s === 'guest').length > 1; return seats.map(s => (isBot(s) ? (s.startsWith('bot:auto') ? 'Bot z moją średnią' : `Bot ${s.split(':')[1]}`) : s === 'guest' ? (many ? `Gość ${++g}` : 'Gość') : players.find(p => p.id === s)?.name)); };
 
 // ---------- okienka ----------
 let toastTimer;
@@ -262,22 +258,31 @@ function archive() {
   current = null; save('current', null); return true;
 }
 // ---------- ustawienia bota ----------
-let botForm = null; // { index: miejsce edytowanego bota albo null, level, dbl }
+let botForm = null; // { index: miejsce edytowanego bota albo null, level, dbl, own: czy skuteczność podwójnych ustawiono ręcznie }
 // Niektórych par nie da się pogodzić: np. przy 5% na podwójnych nikt nie utrzyma średniej 80, bo leg kończy się bardzo długo.
 function reachNote(f) {
   if (!setup.doubleOut) return '';
   const avg = f.level === 'auto' ? myLevel(setup.seats) : Number(f.level), [lo, hi] = averageRange(f.dbl);
   return avg > hi + 1 ? `Przy tak niskiej skuteczności średnia wyjdzie najwyżej ok. ${Math.round(hi)}.` : avg < lo - 1 ? `Przy tak wysokiej skuteczności średnia wyjdzie co najmniej ok. ${Math.round(lo)}.` : '';
 }
+const usualNote = f => `${f.level === 'auto' ? 'Twoje podwójne' : 'Typowo przy tej średniej'}: ${usualFor(f.level, setup.seats)}%.${setup.doubleOut ? '' : ' Teraz kończenie na podwójnej jest wyłączone, więc to ustawienie nie działa.'}`;
 function botDialog() {
-  const f = botForm; const usual = usualFor(f.level, setup.seats), mine = f.level === 'auto';
-  const lvl = (v, t, cls = '') => `<button class="${cls}" data-act="botLevel" data-v="${v}" aria-pressed="${f.level === v}">${t}</button>`;
-  openDialog(`<h1>Ustawienia bota</h1><div class="stack botset"><div><h2>Średnia na kolejkę</h2>${lvl('auto', `Na moim poziomie (teraz ${myLevel(setup.seats)})`, 'wide')}<div class="levels">${[20, 25, 30, 35, 40, 50, 60, 80].map(n => lvl(String(n), n)).join('')}</div></div>
+  const f = botForm, mine = f.level === 'auto', avg = myStats(setup.seats).avg;
+  openDialog(`<h1>Ustawienia bota</h1><div class="stack botset"><div><h2>Średnia na kolejkę <output id="lvlOut">${mine ? myLevel(setup.seats) : f.level}</output></h2>
+    <div class="seg">${[['fixed', 'Stała'], ['auto', 'Moja średnia']].map(([v, t]) => `<button data-act="botLevel" data-v="${v}" aria-pressed="${mine === (v === 'auto')}">${t}</button>`).join('')}</div>
+    ${mine ? `<p class="note" style="margin-top:10px">${avg === null ? 'Nie masz jeszcze meczów, więc bot zagra na 30.' : 'Z Twoich 10 ostatnich meczów. Przed każdym meczem liczy się od nowa.'}</p>` : `<input type="range" id="lvl" aria-label="Średnia bota" min="${LEVEL_MIN}" max="${LEVEL_MAX}" step="1" value="${f.level}">`}</div>
     <div><label for="dbl"><h2>Skuteczność na podwójnych <output id="dblOut">${f.dbl}%</output></h2></label><input type="range" id="dbl" min="${DOUBLE_MIN}" max="100" step="1" value="${f.dbl}">
-    <p class="note">${mine ? 'Po Twojej wygranej bot gra o 2 punkty lepiej, po przegranej o 2 słabiej, żebyś wygrywał mniej więcej co drugi mecz.</p><p class="note">Twoje podwójne' : 'Typowo przy tej średniej'}: ${usual}%.${setup.doubleOut ? '' : ' Teraz kończenie na podwójnej jest wyłączone, więc to ustawienie nie działa.'}</p><p class="note" id="dblNote">${reachNote(f)}</p></div>
+    <p class="note" id="usualNote">${usualNote(f)}</p><p class="note" id="dblNote">${reachNote(f)}</p></div>
     <button class="primary go" data-act="botSave">${f.index === null ? 'Dodaj bota' : 'Zapisz'}</button>${cancelBtn}</div>`);
 }
-document.addEventListener('input', e => { if (e.target.id === 'dbl') { botForm.dbl = Number(e.target.value); $('#dblOut').textContent = botForm.dbl + '%'; $('#dblNote').textContent = reachNote(botForm); } });
+// Dopóki suwak podwójnych nie był ruszany, podąża za średnią.
+document.addEventListener('input', e => {
+  const f = botForm, id = e.target.id;
+  if (id === 'dbl') { f.dbl = Number(e.target.value); f.own = true; }
+  else if (id === 'lvl') { f.level = e.target.value; if (!f.own) $('#dbl').value = f.dbl = usualFor(f.level, setup.seats); $('#lvlOut').textContent = f.level; $('#usualNote').textContent = usualNote(f); }
+  else return;
+  $('#dblOut').textContent = f.dbl + '%'; $('#dblNote').textContent = reachNote(f);
+});
 function startMatch() {
   const names = seatNames(setup.seats), { seats, ...cfg } = setup;
   const seat = (id, i) => { if (!isBot(id)) return { id: id === 'guest' ? null : id, name: names[i] }; const b = parseBot(id, seats), bot = Number(b.level); if (b.level === 'auto') return autoBot(seats, b.dbl, cfg.doubleOut); return { id: null, name: `Bot ${bot}`, bot, dbl: b.dbl }; };
@@ -536,8 +541,8 @@ const actions = {
   seatAdd: () => openDialog(`<h1>Dodaj gracza</h1><div class="stack">${players.filter(p => !setup.seats.includes(p.id)).map(p => `<button data-act="seatPick" data-v="${esc(p.id)}">${esc(p.name)}</button>`).join('')}<button data-act="seatPick" data-v="guest">Gość (bez statystyk)</button><button data-act="botPick">Bot (przeciwnik komputerowy)</button><button class="primary" data-act="newPlayer">Nowy gracz</button>${cancelBtn}</div>`),
   seatPick: b => { setup.seats.push(b.v); dlg.close(); saveSetup(); },
   botPick: () => { botForm = { index: null, level: 'auto', dbl: usualFor('auto', setup.seats) }; botDialog(); },
-  botEdit: b => { botForm = { index: Number(b.v), ...parseBot(setup.seats[Number(b.v)], setup.seats) }; botDialog(); },
-  botLevel: b => { botForm.level = b.v; botForm.dbl = usualFor(b.v, setup.seats); botDialog(); },
+  botEdit: b => { const x = parseBot(setup.seats[Number(b.v)], setup.seats); botForm = { index: Number(b.v), ...x, own: x.dbl !== usualFor(x.level, setup.seats) }; botDialog(); },
+  botLevel: b => { const f = botForm; if ((f.level === 'auto') === (b.v === 'auto')) return; f.level = b.v === 'auto' ? 'auto' : String(myLevel(setup.seats)); if (!f.own) f.dbl = usualFor(f.level, setup.seats); botDialog(); },
   botSave: () => { const f = botForm, seat = `bot:${f.level}:${f.dbl}`; if (f.index === null) setup.seats.push(seat); else setup.seats[f.index] = seat; dlg.close(); saveSetup(); },
   skip: () => { release(); drawGame(); },
   fixList: b => fixList(b.v),

@@ -248,18 +248,3 @@ test('uciekające lotki, fazy lega i szanse', async () => {
   assert.deepEqual(s.phases, [180, 81, 40]); assert.equal(s.firstLeg, null);
   assert.deepEqual(s.finishes.map(f => [f.n, f.won]), [[1, 1], [0, 0], [1, 0]]);
 });
-test('bot dopasowany: wygrane wyrównują się do połowy', async () => {
-  const { botDart, nextLevel, averageRange } = await import('../docs/bot.js');
-  assert.equal(nextLevel(null, null), 30); assert.equal(nextLevel(40, { bot: 40, won: 1 }), 42); assert.equal(nextLevel(40, { bot: 60, won: 1 }), 52);
-  let seed = 3; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
-  for (const [avg, dbl] of [[25, 7], [45, 20]]) {
-    let last = null, wins = 0; const N = 200;
-    for (let g = 0; g < N; g++) {
-      const lv = Math.min(averageRange(dbl)[1], nextLevel(avg, last)), m = mk('', { start: 301 });
-      let st = replay(m), me = g % 2;
-      while (!st.finished) { m.darts.push(botDart(st, m.cfg, st.turn === me ? avg : lv, dbl, rnd)); st = replay(m); }
-      const won = st.winner === me; if (won) wins++; last = { bot: lv, won: won ? 1 : -1 };
-    }
-    assert.ok(wins / N > 0.42 && wins / N < 0.58, `średnia ${avg}: wygrane ${wins}/${N}`);
-  }
-});
