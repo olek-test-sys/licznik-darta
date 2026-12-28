@@ -164,3 +164,7 @@ dialog h2 .note { display: inline; margin-left: 8px; font-weight: 400; }
 .fixpad { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; } .fixpad.rest { grid-template-columns: repeat(3, 1fr); } .fixpad button { padding: 0; font: 700 20px var(--num); }
 .leak { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; margin-bottom: 12px; font-variant-numeric: tabular-nums; } .leak b { font-weight: 400; font-size: 14px; color: var(--dim); } .leak .track { grid-column: 1 / -1; }
 .remind { background: var(--panel); border: 2px solid var(--green); border-radius: 14px; padding: 14px 16px; } .remind h2 { margin-bottom: 4px; } .remind div { display: flex; gap: 8px; margin-top: 12px; } .remind div button { flex: 1; }
+
+/* części statystyk */
+.parts { position: sticky; top: env(safe-area-inset-top); z-index: 2; grid-auto-columns: auto; box-shadow: 0 0 0 6px var(--bg); } .parts button { font-size: 14px; padding: 0 4px; }
+@media (max-width: 350px) { .parts button { font-size: 12px; padding: 0 2px; } }

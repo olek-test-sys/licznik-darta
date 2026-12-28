@@ -372,6 +372,8 @@ function backupCard() {
   const n = unsaved();
   return n < backup.skip + BACKUP_EVERY ? '' : `<section class="remind"><h2>${plural(n, 'mecz', 'mecze', 'meczów')} bez kopii</h2><p class="note">Wyniki są tylko w tym telefonie. Kopia ochroni je, gdy go zgubisz albo wyczyścisz przeglądarkę.</p><div><button class="primary" data-act="${canSend() ? 'send' : 'export'}">${canSend() ? 'Wyślij kopię' : 'Zapisz kopię'}</button><button data-act="backupLater">Później</button></div></section>`;
 }
+const STAT_PARTS = [['sum', 'Podsumowanie'], ['dbl', 'Podwójne'], ['pts', 'Punktowanie'], ['prog', 'Postępy']];
+let statPart = 'sum';
 function viewStats() {
   if (!players.some(p => p.id === filter.player)) filter.player = players[0]?.id;
   let ms = [...history, ...(current ? [current] : [])].filter(m => m.players.some(p => p.id === filter.player) && (!filter.start || m.cfg.start === filter.start));
@@ -380,31 +382,34 @@ function viewStats() {
   const chip = (k, v, t) => `<button data-act="filter" data-k="${k}" data-v="${esc(v)}" aria-pressed="${filter[k] === v}">${esc(t)}</button>`;
   const kv = (k, v, note = '') => `<div class="row kv"><span>${k}${note ? `<small>${note}</small>` : ''}</span><b>${v}</b></div>`;
   const b = s.bestDouble, dn = t => (t === 25 ? '50' : 'D' + t), advice = tip(s);
-  const body = !s.visits ? '<p class="note">Brak danych dla tego wyboru. Rozegraj mecz, a statystyki pojawią się tutaj.</p>' : `
-    <section class="hero"><div class="cream"><b>${num(s.firstAvg)}</b><small>średnia z 3 pierwszych kolejek lega</small></div><div class="cream"><b>${num(s.avg)}</b><small>średnia ze wszystkich kolejek</small></div>
+  const parts = {
+    sum: () => `<section class="hero"><div class="cream"><b>${num(s.firstAvg)}</b><small>średnia z 3 pierwszych kolejek lega</small></div><div class="cream"><b>${num(s.avg)}</b><small>średnia ze wszystkich kolejek</small></div>
       <div class="best"><div><b>${perc(s.doublePct)}</b><small>skuteczność na podwójnych${s.attempts ? `, ${s.doubleHits} z ${plural(s.attempts, 'próby', 'prób', 'prób')}` : ''}</small></div>
       <div><b>${b ? dn(b.target) : '–'}</b><small>${b ? `najczęściej trafiana podwójna: ${plural(b.hits, 'raz', 'razy', 'razy')}, skuteczność ${perc(b.pct)}` : 'najczęściej trafiana podwójna'}</small></div></div></section>
     ${advice ? `<p>${advice}</p>` : ''}
-    ${goalHtml(filter.player)}${monthsHtml(filter.player)}
-    ${s.doubles.length ? `<section><h2>Każda podwójna osobno</h2><p class="note" style="margin:-6px 0 8px">Od najczęściej trafianej. Pasek pokazuje liczbę trafień.</p>${s.doubles.map(d => `<div class="dbl-row"><b>${dn(d.target)}</b><span class="track"><i style="width:${b ? (d.hits / b.hits) * 100 : 0}%"></i></span><span>${d.hits} z ${d.attempts} (${perc(d.pct)})</span></div>`).join('')}</section>` : ''}
+    <section><h2>Bilans</h2><div class="rows">${kv('Wygrane mecze', `${s.matchesWon} z ${s.matches}`, 'dokończone, z co najmniej dwoma graczami')}${kv('Wygrane legi', `${s.legsWon} z ${s.legs}`)}${kv('Rzucone lotki', s.darts.toLocaleString('pl-PL'))}</div></section>`,
+    dbl: () => `${s.doubles.length ? `<section><h2>Każda podwójna osobno</h2><p class="note" style="margin:-6px 0 8px">Od najczęściej trafianej. Pasek pokazuje liczbę trafień.</p>${s.doubles.map(d => `<div class="dbl-row"><b>${dn(d.target)}</b><span class="track"><i style="width:${b ? (d.hits / b.hits) * 100 : 0}%"></i></span><span>${d.hits} z ${d.attempts} (${perc(d.pct)})</span></div>`).join('')}</section>` : ''}
     ${leaksHtml(s.doubles)}
-    <section><h2>Forma w kolejnych meczach</h2>${trendChart(s.trend)}</section>
-    <section><h2>Gdzie trafiasz</h2>${board(s.regions, s.darts)}</section>
+    ${s.finishes.some(f => f.n) ? `<section><h2>Szanse na zamknięcie</h2><p class="note" style="margin:-6px 0 8px">Kolejki, które dało się skończyć trzema lotkami, i ile z nich zamknęło lega.</p>${s.finishes.filter(f => f.n).map(f => bar(`Zostało ${f.lo}–${f.hi}`, f.pct, `${f.won} z ${f.n} (${perc(f.pct)})`)).join('')}</section>` : ''}
+    <section><h2>Kończenie legów</h2><div class="rows">${s.chances ? kv('Wykorzystane szanse', perc(s.chancePct), 'wygrane legi, w których rzucałeś na podwójną') : ''}${kv('Lotki na trafioną podwójną', num(s.dartsPerDouble))}${kv('Najwyższe zamknięcie', s.highCheckout ?? '–')}${s.variants.map(v => kv(`Lotki na wygrany leg ${v.name}`, num(v.avg, 0), `najlepszy: ${dartsTxt(v.best)}, wygrane: ${v.won}`)).join('')}</div></section>`,
+    pts: () => `<section><h2>Gdzie trafiasz</h2>${board(s.regions, s.darts)}</section>
     <section><h2>Ile punktów dają Twoje kolejki</h2>${columns(s.spread.map(x => ({ name: x.name, value: x.n, text: String(x.n), tip: `Kolejki za ${x.name} punktów: ${x.n} z ${s.visits}, czyli ${perc((x.n / s.visits) * 100)}` })), 'punkty w kolejce')}</section>
     <section><h2>Średnia w kolejnych kolejkach lega</h2>${columns(s.byVisit.map((x, i) => ({ name: i === 10 ? '11+' : String(i + 1), value: x.avg, text: num(x.avg, 0), tip: `${i === 10 ? 'Od 11. kolejki' : `${i + 1}. kolejka`}: średnio ${num(x.avg)}, liczba kolejek: ${x.n}` })), 'numer kolejki w legu')}</section>
-    <section><h2>Forma w trakcie meczu</h2><div class="rows">${PHASES().map(([t, n], i) => kv(t + ' lega', num(s.phases[i]), n)).join('')}${s.firstLeg === null ? '' : kv('Pierwszy leg meczu', num(s.firstLeg), 'mecze z co najmniej 2 legami') + kv('Ostatni leg meczu', num(s.lastLeg))}</div></section>
-    ${s.finishes.some(f => f.n) ? `<section><h2>Szanse na zamknięcie</h2><p class="note" style="margin:-6px 0 8px">Kolejki, które dało się skończyć trzema lotkami, i ile z nich zamknęło lega.</p>${s.finishes.filter(f => f.n).map(f => bar(`Zostało ${f.lo}–${f.hi}`, f.pct, `${f.won} z ${f.n} (${perc(f.pct)})`)).join('')}</section>` : ''}
-    <section><h2>Kończenie legów</h2><div class="rows">${s.chances ? kv('Wykorzystane szanse', perc(s.chancePct), 'wygrane legi, w których rzucałeś na podwójną') : ''}${kv('Lotki na trafioną podwójną', num(s.dartsPerDouble))}${kv('Najwyższe zamknięcie', s.highCheckout ?? '–')}${s.variants.map(v => kv(`Lotki na wygrany leg ${v.name}`, num(v.avg, 0), `najlepszy: ${dartsTxt(v.best)}, wygrane: ${v.won}`)).join('')}</div></section>
     <section><h2>Punktowanie</h2><div class="rows">${kv('Najlepsza kolejka', s.bestVisit)}${s.bands.map(([k, n]) => kv(`Kolejki ${k}`, n)).join('')}</div></section>
-    <section><h2>Celność</h2><div class="rows">${kv('Najczęściej trafiane pola', s.topSectors.map(x => `${x.sector}: ${perc(x.pct)}`).join(', ') || '–')}${kv('Lotki w potrójnych', perc(s.treblePct))}${kv('Pudła', perc(s.missPct))}${kv('Kolejki z furą', perc(s.bustPct))}</div></section>
-    <section><h2>Bilans</h2><div class="rows">${kv('Wygrane mecze', `${s.matchesWon} z ${s.matches}`, 'dokończone, z co najmniej dwoma graczami')}${kv('Wygrane legi', `${s.legsWon} z ${s.legs}`)}${kv('Rzucone lotki', s.darts.toLocaleString('pl-PL'))}</div></section>`;
+    <section><h2>Celność</h2><div class="rows">${kv('Najczęściej trafiane pola', s.topSectors.map(x => `${x.sector}: ${perc(x.pct)}`).join(', ') || '–')}${kv('Lotki w potrójnych', perc(s.treblePct))}${kv('Pudła', perc(s.missPct))}${kv('Kolejki z furą', perc(s.bustPct))}</div></section>`,
+    prog: () => `${goalHtml(filter.player)}${monthsHtml(filter.player)}
+    <section><h2>Forma w kolejnych meczach</h2>${trendChart(s.trend)}</section>
+    <section><h2>Forma w trakcie meczu</h2><div class="rows">${PHASES().map(([t, n], i) => kv(t + ' lega', num(s.phases[i]), n)).join('')}${s.firstLeg === null ? '' : kv('Pierwszy leg meczu', num(s.firstLeg), 'mecze z co najmniej 2 legami') + kv('Ostatni leg meczu', num(s.lastLeg))}</div></section>`,
+  };
+  const body = !s.visits ? '<p class="note">Brak danych dla tego wyboru. Rozegraj mecz, a statystyki pojawią się tutaj.</p>'
+    : `<div class="seg parts">${STAT_PARTS.map(([k, t]) => `<button data-act="statPart" data-v="${k}" aria-pressed="${statPart === k}">${t}</button>`).join('')}</div>${parts[statPart]()}`;
   app.innerHTML = `<div class="page">${nav('stats')}<h1>Statystyki</h1>
     <div class="stack"><div class="chips">${players.map(p => chip('player', p.id, p.name)).join('')}</div>
     <div class="seg">${chip('start', 0, 'Wszystkie')}${chip('start', 501, '501')}${chip('start', 301, '301')}</div>
     <div class="seg">${chip('last', 0, 'Cała historia')}${chip('last', 10, 'Ostatnie 10 meczów')}</div></div>
     ${body}
-    <section><h2>Dane</h2><div class="stack"><button data-act="rename">Zmień nazwę gracza</button>${players.length > 1 ? `<button data-act="delPlayer">Usuń gracza: ${esc(players.find(p => p.id === filter.player).name)}</button>` : ''}${canSend() ? '<button data-act="send">Wyślij kopię (Dysk, e-mail)</button>' : ''}<button data-act="export">Zapisz kopię danych</button><button data-act="import">Wczytaj kopię danych</button><button class="danger" data-act="clear">Wyczyść statystyki</button></div>
-    <p class="note" style="margin-top:10px">Wyniki są tylko w tym telefonie. ${backup.at ? `Ostatnia kopia: ${when(backup.made)}. Mecze od tego czasu: ${unsaved()}.` : 'Nie masz jeszcze kopii.'}</p></section></div>`;
+    ${s.visits && statPart !== 'sum' ? '' : `<section><h2>Dane</h2><div class="stack"><button data-act="rename">Zmień nazwę gracza</button>${players.length > 1 ? `<button data-act="delPlayer">Usuń gracza: ${esc(players.find(p => p.id === filter.player).name)}</button>` : ''}${canSend() ? '<button data-act="send">Wyślij kopię (Dysk, e-mail)</button>' : ''}<button data-act="export">Zapisz kopię danych</button><button data-act="import">Wczytaj kopię danych</button><button class="danger" data-act="clear">Wyczyść statystyki</button></div>
+    <p class="note" style="margin-top:10px">Wyniki są tylko w tym telefonie. ${backup.at ? `Ostatnia kopia: ${when(backup.made)}. Mecze od tego czasu: ${unsaved()}.` : 'Nie masz jeszcze kopii.'}</p></section>`}</div>`;
 }
 // ---------- historia meczów ----------
 const when = t => new Date(t).toLocaleString('pl-PL', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -579,6 +584,8 @@ const actions = {
   drillHit: b => { drill.hits += b.v; save('drill', drill); navigator.vibrate?.(12); if (drillDone(drill)) endDrill(); else viewDrill(); },
   drillUndo: () => { drill.hits = drill.hits.slice(0, -1); save('drill', drill); viewDrill(); },
   drillQuit: () => endDrill(),
+  // po zmianie części jej początek jest tuż pod przyklejonymi przyciskami
+  statPart: b => { const el = $('.parts'), y = scrollY; el.style.position = 'static'; const top = el.getBoundingClientRect().top + y; statPart = b.v; viewStats(); window.scrollTo(0, Math.min(y, top)); },
   filter: b => { filter[b.k] = b.k === 'player' ? b.v : Number(b.v); viewStats(); },
   delPlayer: () => { const p = players.find(x => x.id === filter.player); openDialog(`<h1>Usunąć gracza ${esc(p.name)}?</h1><p class="note">Zniknie z listy razem ze swoimi statystykami. Wyniki pozostałych graczy się nie zmienią. Tego nie da się cofnąć bez kopii danych.${current?.players.some(x => x.id === p.id) ? ' Trwający mecz możesz dokończyć, ale nie trafi on do statystyk tego gracza.' : ''}</p><div class="stack"><button data-act="export">Najpierw zapisz kopię</button><button class="danger" data-act="delPlayerNow">Usuń gracza</button>${cancelBtn}</div>`); },
   delPlayerNow: () => {
