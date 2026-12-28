@@ -360,7 +360,7 @@ function phasesTable(m) {
 }
 
 // ---------- kopia danych ----------
-const BACKUP_EVERY = 10;
+const BACKUP_EVERY = 30;
 const unsaved = () => history.filter(m => m.startedAt > backup.at).length;
 const setBackup = b => { backup = b; save('backup', b); };
 function backupCard() {
