@@ -38,7 +38,8 @@ let mod = 'S', renaming = null;
 const HOLD_MAX = 10;
 let holdSec = Math.min(HOLD_MAX, Math.max(0, Number(load('hold', 2)) || 0)); // ile sekund widać skończoną kolejkę, 0 = wcale
 let input = load('input', 'keys'); // 'keys', 'board' albo 'cam'
-let camUsual = input === 'cam'; // klawiatura włączona na chwilę wraca do kamery
+let camUsual = input === 'cam'; // tarcza lub klawiatura włączona na chwilę wraca do kamery
+let manual = load('manual', 'board'); // ostatnio używany sposób ręczny
 
 const nameOf = pl => players.find(x => x.id === pl.id)?.name ?? pl.name;
 const isBot = s => s.startsWith('bot:');
@@ -122,9 +123,10 @@ async function countShots() {
 const shotId = () => (closing() ? `${drill.id}-${drill.darts.length}` : `${current.id}-${current.darts.length}`);
 async function camDart(d, tip = null) {
   const game = closing() ? drill : current, n = game.darts.length, id = shotId();
-  const photo = cam.state().waiting ? cam.take() : null;
+  const photo = cam.state().waiting ? cam.take(id) : null;
   throwDart(d);
   if (game.darts.length === n) return drawCam();
+  if (!closing() && replay(current).justWonLeg) cam.dropRest(); // reszta zdjęć nie ma już lotek w tym legu
   if (closing() ? !replayClosing(drill).visit.length : !replay(current).visit?.darts.length) cam.visitDone();
   drawCam();
   const p = await photo; if (!p) return;
@@ -134,36 +136,42 @@ const camOn = () => input === 'cam' && !!$('#cam');
 function drawCam(why) {
   if (!camOn()) return;
   if (why === 'back') { cam.start(); return; }
-  const s = cam.state(), msg = $('#camMsg'), under = $('#camKeys'), cor = CORNERS[s.picking];
+  const s = cam.state(), msg = $('#camMsg'), under = $('#camKeys'), cor = CORNERS[s.picking], full = s.on && (s.picking !== null || s.marking);
   if (why === 'moved') toast('Obraz się przesunął. Sprawdź, czy linie pasują do tarczy.', 'info', 4000);
   if (why === 'bad') toast('Te punkty nie pasują do tarczy. Zaznacz je jeszcze raz po kolei.', 'info', 3500);
+  $('.cam.game').classList.toggle('full', full);
+  const mark = s.marking ? cam.marked() : null, st = closing() || !current ? null : replay(current), no = (closing() ? replayClosing(drill).visit : st?.visit?.darts ?? []).length;
   msg.innerHTML = s.error ? esc(s.error) : !s.on ? 'Włączam kamerę…'
-    : cor ? `<b>Punkt ${s.picking + 1} z 4:</b> drut między ${cor.a} a ${cor.b}, zewnętrzna krawędź podwójnych`
-    : s.picking === 4 ? '<b>Czy zielone linie leżą na drutach?</b>'
-    : s.waiting ? `<b>Dotknij czubka lotki</b>${s.waiting > 1 ? `, zdjęcia do opisania: ${s.waiting}` : ''}` : 'Czekam na lotkę. Możesz też dotknąć jej czubka na obrazie.';
+    : cor ? `${s.picking ? '' : 'Ustaw telefon tak, żeby cała tarcza była w okręgu. '}<b>Punkt ${s.picking + 1} z 4:</b> drut ${cor.a} | ${cor.b}, zewnętrzny brzeg podwójnych`
+    : s.picking === 4 ? '<b>Czy zielone linie leżą na drutach?</b> Punkt możesz przesunąć palcem.'
+    : s.marking ? `<b>${no + 1}. lotka</b>${st ? ` · ${esc(nameOf(current.players[st.turn]))}, zostało ${st.scores[st.turn]}` : ` · zostało ${replayClosing(drill).cur?.left ?? ''}`}<br>${mark ? 'Popraw krzyżyk albo zatwierdź.' : 'Dotknij czubka nowej lotki. Dwa palce przybliżają.'}`
+    : s.waiting ? 'Po kolejce kliknij „Oznacz”.' : 'Czekam na lotkę. Jeśli jej nie zauważę, dotknij obrazu.';
   const btn = (act, t, cls = '', attr = '') => `<button data-act="${act}" class="${cls}" ${attr}>${t}</button>`;
-  const alt = btn('input', 'Klawiatura', 'alt', 'data-v="keys"');
-  const undo = btn('undo', 'Cofnij', 'undo', $('#camKeys .undo')?.disabled ? 'disabled' : '');
+  const alt = btn('input', manual === 'keys' ? 'Klawiatura' : 'Tarcza', 'alt', `data-v="${manual}"`), miss = '<button data-act="hit" data-n="0">Pudło</button>';
+  const undo = btn('undo', 'Cofnij', 'undo', (closing() ? drill.darts.length : st && humanThrew(current, st)) ? '' : 'disabled');
   under.innerHTML = s.error ? btn('camRetry', 'Spróbuj ponownie') + undo + alt
-    : s.picking !== null ? btn('camAgain', 'Od nowa', '', s.picking ? '' : 'disabled') + (s.picking === 4 ? btn('camDone', 'Pasuje', 'primary') : undo) + alt
-    : undo + `<button data-act="hit" data-n="0">Pudło</button>` + (s.waiting ? btn('camDrop', 'Odrzuć zdjęcie') : btn('camAgain', 'Ustaw tarczę')) + alt;
+    : s.picking !== null ? (s.picking === 4 ? btn('camDone', 'Pasuje', 'primary wide') : '') + btn('camAgain', 'Od nowa', '', s.picking ? '' : 'disabled') + btn('camPoint', 'Cofnij punkt', '', s.picking ? '' : 'disabled') + (s.known ? btn('camCancel', 'Anuluj', 'alt') : alt)
+    : s.marking ? btn('camOk', mark ? `Zatwierdź ${mark.dart === 'M' ? 'pudło' : label(mark.dart)}` : 'Dotknij czubka', 'primary wide', mark ? '' : 'disabled') + undo + miss + btn('camDrop', 'Odrzuć zdjęcie') + btn('camClose', 'Wróć', 'alt')
+    : undo + miss + (s.waiting ? btn('camMark', `Oznacz: ${s.waiting}`, 'primary') : btn('camAgain', 'Ustaw tarczę')) + alt;
   under.classList.toggle('four', !s.error && s.picking === null);
+  $('#camWhole').hidden = !s.marking;
 }
-cam.listen({ tip: camDart, change: drawCam });
+cam.listen({ change: drawCam });
 
 // ---------- gra ----------
 function drawInput() {
   if (input === 'cam') {
-    app.innerHTML = `<div class="game aiming"><div id="board"></div><div id="keys"><p id="camMsg" role="status"></p><div id="camBox"><canvas id="cam" aria-label="Obraz z kamery"></canvas></div><div class="under" id="camKeys"><button class="undo" data-act="undo">Cofnij</button></div></div></div>`;
+    app.innerHTML = `<div class="game aiming cam"><div id="board"></div><div id="keys"><p id="camMsg" role="status"></p><div id="camBox"><canvas id="cam" aria-label="Obraz z kamery"></canvas><button id="camWhole" data-act="camWhole" hidden>Cała tarcza / zbliżenie</button></div><div class="under" id="camKeys"><button class="undo" data-act="undo">Cofnij</button></div></div></div>`;
     cam.start(); drawCam(); return;
   }
-  cam.stop();
+  cam.stop(); cam.forgetQueue(); // lotki wpisane ręcznie nie mogą trafić do czekających zdjęć
+  const toCam = camUsual ? '<button class="alt" data-act="input" data-v="cam">Kamera</button>' : '', w = camUsual ? '' : 'w6';
   const nums = Array.from({ length: 20 }, (_, i) => `<button class="n" data-act="hit" data-n="${i + 1}"></button>`).join('');
   app.innerHTML = input === 'board' ? `<div class="game aiming"><div id="board"></div><div id="keys">${inputBoard()}
-    <div class="under"><button class="undo" data-act="undo">Cofnij</button><button data-act="hit" data-n="0">Pudło</button><button class="alt" data-act="input" data-v="keys">Klawiatura</button></div></div></div>`
+    <div class="under ${camUsual ? 'four' : ''}"><button class="undo" data-act="undo">Cofnij</button><button data-act="hit" data-n="0">Pudło</button><button class="alt" data-act="input" data-v="keys">Klawiatura</button>${toCam}</div></div></div>`
   : `<div class="game"><div id="board"></div><div id="keys" class="pad">
     <button class="dbl third" data-act="mod" data-v="D">Double</button><button class="trb third" data-act="mod" data-v="T">Triple</button><button class="undo" data-act="undo">Cofnij</button>
-    ${nums}<button class="w6" data-act="hit" data-n="0">Pudło</button><button data-act="hit" data-n="25">25</button><button data-act="hit" data-n="50">50</button><button class="w6 alt" data-act="input" data-v="${camUsual ? 'cam' : 'board'}">${camUsual ? 'Kamera' : 'Tarcza'}</button></div></div>`;
+    ${nums}<button class="${w}" data-act="hit" data-n="0">Pudło</button><button data-act="hit" data-n="25">25</button><button data-act="hit" data-n="50">50</button><button class="${w} alt" data-act="input" data-v="board">Tarcza</button>${toCam}</div></div>`;
 }
 function viewGame() { drawInput(); mod = 'S'; drawGame(); }
 // Skończona kolejka zostaje na ekranie, żeby dało się ją sprawdzić, zanim pokaże się następny gracz.
@@ -708,9 +716,10 @@ const actions = {
   startNow: () => { if (dlg.open) dlg.close(); if (archive()) startMatch(); },
   mod: b => { release(); mod = mod === b.v ? 'S' : b.v; closing() ? drawClosing() : drawGame(); },
   hit: b => hit(Number(b.n)),
-  undo: () => { if (dlg.open) dlg.close(); release(); if (closing()) { drill.darts.pop(); save('drill', drill); mod = 'S'; dropShot(shotId()).catch(() => {}); return drawClosing(); } undoDart(); dropShot(shotId()).catch(() => {}); save('current', current); mod = 'S'; toastEl.className = ''; drawGame(); },
-  inputSet: b => { input = b.v; camUsual = input === 'cam'; save('input', input); const y = scrollY; viewHome(); window.scrollTo(0, y); if (camUsual) { countShots(); navigator.storage?.persist?.(); } },
-  camRetry: () => { cam.start(); drawCam(); }, camAgain: () => cam.calibrate(), camDone: () => cam.calibrateDone(), camDrop: () => cam.dropFirst(),
+  undo: () => { if (dlg.open) dlg.close(); release(); if (closing()) { drill.darts.pop(); save('drill', drill); mod = 'S'; dropShot(shotId()).catch(() => {}); drawClosing(); cam.giveBack(shotId()); return drawCam(); } undoDart(); dropShot(shotId()).catch(() => {}); save('current', current); mod = 'S'; toastEl.className = ''; drawGame(); cam.giveBack(shotId()); drawCam(); },
+  inputSet: b => { input = b.v; camUsual = input === 'cam'; if (!camUsual) { manual = input; save('manual', manual); } save('input', input); const y = scrollY; viewHome(); window.scrollTo(0, y); if (camUsual) { countShots(); navigator.storage?.persist?.(); } },
+  camRetry: () => { cam.start(); drawCam(); }, camAgain: () => cam.calibrate(), camDone: () => cam.calibrateDone(), camDrop: () => cam.dropFirst(), camPoint: () => cam.pointBack(), camCancel: () => cam.calibrateDone(true), camMark: () => cam.openMarking(), camClose: () => cam.closeMarking(), camWhole: () => cam.wholeBoard(),
+  camOk: () => { const m = cam.marked(); if (m) camDart(m.dart, m.tip); },
   shotsSave: async () => {
     toast('Przygotowuję plik…', 'info', 3000);
     try {
@@ -723,7 +732,7 @@ const actions = {
   },
   shotsClear: () => openDialog(`<h1>Usunąć zdjęcia?</h1><p class="note">Znikną wszystkie zebrane zdjęcia lotek. Mecze i statystyki zostaną. Tego nie da się cofnąć.</p><div class="stack"><button data-act="shotsSave">Najpierw zapisz do pliku</button><button class="danger" data-act="shotsClearNow">Usuń zdjęcia</button>${cancelBtn}</div>`),
   shotsClearNow: async () => { try { await clearShots(); toast('Zdjęcia usunięte', 'info', 2000); } catch { toast('Nie udało się usunąć zdjęć.', 'info', 3000); } dlg.close(); countShots(); },
-  input: b => { input = b.v; save('input', camUsual ? 'cam' : input); closing() ? viewClosing() : viewGame(); },
+  input: b => { input = b.v; if (input !== 'cam') { manual = input; save('manual', manual); } save('input', camUsual ? 'cam' : input); closing() ? viewClosing() : viewGame(); },
   matchStats: () => openDialog(`<h1>Ten mecz</h1>${summary(current)}<div class="stack"><button class="primary go" data-act="close">Wróć do gry</button></div>`),
   quit: () => openDialog(`<h1>Zakończyć mecz?</h1><div class="stack"><button class="primary go" data-act="pause">Dokończę później</button><button data-act="finish">Zakończ i zachowaj w statystykach</button><button class="danger" data-act="discard">Usuń ten mecz</button><button class="plain" data-act="close">Wróć do gry</button></div>`),
   pause: () => { dlg.close(); go(''); },

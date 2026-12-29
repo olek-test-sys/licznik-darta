@@ -178,7 +178,11 @@ dialog h2 .note { display: inline; margin-left: 8px; font-weight: 400; }
 #closeScore { width: 96px; min-height: 48px; margin-right: 8px; text-align: center; background: var(--bg); color: var(--ink); border: 2px solid var(--line); border-radius: 10px; font: 700 20px var(--num); }
 
 /* kamera */
-#camMsg { min-height: 42px; font-size: 15px; line-height: 1.35; }
-#camBox { flex: 1 1 0; min-height: 0; border-radius: 14px; overflow: hidden; background: #000; position: relative; } #cam { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
+#camMsg { min-height: 20px; font-size: 14px; line-height: 1.4; }
+@media (max-height: 819px) { .cam .live { display: none; } } .cam .bar button { min-height: 40px; } .cam.game, .cam #board, .cam.aiming #keys { gap: 6px; } .cam .pl b { font-size: 26px; }
+#camBox { flex: 1 1 0; min-height: 0; max-height: calc(min(100vw, 520px) - 16px); border-radius: 14px; overflow: hidden; background: #000; position: relative; } #camWhole { position: absolute; right: 8px; bottom: 8px; z-index: 1; min-height: 40px !important; padding: 0 12px !important; font-size: 14px !important; background: #000b; color: #fff; }
+.full #board { display: none; } .full #camBox { max-height: none; } .full #camMsg { min-height: 40px; font-size: 15px; padding-top: 6px; }
+.full .under { flex: none; grid-auto-rows: 52px; } .under .wide { grid-column: 1 / -1 !important; } #keys .under .wide { font-size: 22px; }
+#cam { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
 .wait #cam { opacity: .5; pointer-events: none; } .under.four { grid-template-columns: repeat(4, 1fr); } #keys .under.four button { font-size: 15px; line-height: 1.15; padding: 0 4px; }
 .shots { padding-right: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }

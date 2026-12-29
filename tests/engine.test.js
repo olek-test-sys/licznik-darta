@@ -318,6 +318,8 @@ test('kamera: wykrywa trzy lotki, wyjęcie i przesunięcie telefonu', async () =
   assert.deepEqual(feed(frame(0)), ['clean']); assert.equal(w.darts, 0);
   assert.deepEqual(feed(frame(1)), ['dart']); w.visitDone(); w.rebase();
   assert.deepEqual(feed(frame(1)), []); assert.deepEqual(feed(frame(0)), ['clean']);
+  assert.deepEqual(feed(frame(1)), ['dart']); w.visitDone(); w.rebase(); // lotki wyjęte zaraz po dotknięciu telefonu
+  assert.deepEqual(feed(frame(0)), ['clean']); assert.deepEqual(feed(frame(1)), ['dart']); assert.deepEqual(feed(frame(0)), ['clean']);
   assert.deepEqual(feed(Uint8Array.from({ length: N }, (_, i) => (i % 2 ? 200 : 20)), 12), ['moved']);
 });
 test('zdjęcia: archiwum ZIP ma poprawne sumy i spis plików', async () => {
@@ -326,4 +328,14 @@ test('zdjęcia: archiwum ZIP ma poprawne sumy i spis plików', async () => {
   const b = new DataView(await (await zip([{ name: 'a.txt', data: new Blob(['abc']) }, { name: 'b.txt', data: new Blob(['']) }])).arrayBuffer());
   assert.equal(b.getUint32(b.byteLength - 22, true), 0x06054b50); assert.equal(b.getUint16(b.byteLength - 12, true), 2);
   assert.equal(b.getUint32(b.getUint32(b.byteLength - 6, true), true), 0x02014b50);
+});
+
+test('kamera: zauważa małą lotkę mimo szumu i wskazuje jej miejsce', async () => {
+  const { createWatcher } = await import('../docs/vision.js');
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const frame = dart => Uint8Array.from({ length: 128 * 128 }, (_, i) => { const x = i % 128, y = Math.floor(i / 128); return 90 + rnd() * 14 + (dart && x >= 80 && x < 87 && y >= 40 && y < 47 ? 60 : 0); });
+  const w = createWatcher(), feed = (d, n) => Array.from({ length: n }, () => w.feed(frame(d))).filter(Boolean);
+  assert.deepEqual(feed(false, 100), []); assert.deepEqual(feed(true, 5), ['dart']);
+  assert.ok(Math.abs(w.spot.x - 83.5) <= 1 && Math.abs(w.spot.y - 43.5) <= 1 && w.spot.side <= 8);
+  assert.deepEqual(feed(false, 5), ['clean']);
 });

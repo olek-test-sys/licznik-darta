@@ -38,34 +38,52 @@ export const WIRES = [
   ...ORDER.map((_, i) => [at(MM.outer, i * 18 + 9), at(MM.d2, i * 18 + 9)]),
 ];
 
-// Część punktów, które się zmieniły, po wyrównaniu ogólnej jasności
-export function changed(a, b) {
-  let sum = 0; for (let i = 0; i < a.length; i++) sum += a[i] - b[i];
-  const mean = sum / a.length; let n = 0;
-  for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i] - mean) > 28) n++;
-  return n / a.length;
+// Klatka to kwadrat SIDE x SIDE, kolory jeden za drugim: całe R, całe G, całe B (albo jeden kanał).
+export const SIDE = 128;
+// Numery punktów, w których zmienił się któryś kolor, po wyrównaniu ogólnej jasności i odcienia
+function moved(a, b) {
+  const px = SIDE * SIDE, hit = new Uint8Array(px), out = [];
+  for (let c = 0; c < a.length; c += px) {
+    let sum = 0; for (let i = c; i < c + px; i++) sum += a[i] - b[i];
+    const mean = sum / px; for (let i = 0; i < px; i++) if (Math.abs(a[c + i] - b[c + i] - mean) > 28) hit[i] = 1;
+  }
+  for (let i = 0; i < px; i++) if (hit[i]) out.push(i);
+  return out;
 }
-// Dostaje kolejne małe szare klatki. Zwraca 'dart' (nowa lotka), 'clean' (lotki wyjęte), 'moved' (przesunięty telefon) albo null.
+export const changed = (a, b) => moved(a, b).length / (SIDE * SIDE);
+// Miejsce zmiany: środek i bok kwadratu, bez pojedynczych zakłóceń na brzegach
+export function whereChanged(a, b) {
+  const p = moved(a, b); if (!p.length) return null;
+  const span = v => { v.sort((q, r) => q - r); return [v[Math.floor(v.length * 0.03)], v[Math.ceil(v.length * 0.97) - 1]]; };
+  const [x0, x1] = span(p.map(i => i % SIDE)), [y0, y1] = span(p.map(i => Math.floor(i / SIDE)));
+  return { x: (x0 + x1 + 1) / 2, y: (y0 + y1 + 1) / 2, side: Math.max(x1 - x0, y1 - y0) + 1 };
+}
+// Dostaje kolejne małe klatki. Zwraca 'dart' (nowa lotka), 'clean' (lotki wyjęte), 'moved' (przesunięty telefon) albo null.
 export function createWatcher() {
-  const NEW = 0.004, STILL = 0.002, MOVED = 0.3;
-  let prev = null, base = null, clean = null, calm = 0, n = 0, done = false;
+  const NEW = 0.0022, STILL = 0.0015, MOVED = 0.3;
+  let prev = null, base = null, clean = null, calm = 0, n = 0, done = false, spot = null, old = null;
   const empty = f => { base = clean = f; n = 0; done = false; };
   return {
     get darts() { return n; },
+    get spot() { return spot; }, // miejsce ostatniej nowej lotki
     // po dotknięciu telefonu obraz mógł się lekko przesunąć, więc punkt odniesienia bierzemy od nowa
-    rebase() { prev = base = null; calm = 0; if (!n) clean = null; },
+    rebase() { old = base ?? old; prev = base = null; calm = 0; if (!n) clean = null; },
     // kolejka wpisana: następna spokojna zmiana to wyjęcie lotek
     visitDone() { done = n > 0; },
     feed(f) {
       calm = prev && changed(f, prev) < STILL ? calm + 1 : 0; prev = f;
       if (calm < 2) return null;
-      if (!base) { base = f; if (!n) clean = f; return null; }
+      if (!base) {
+        // lotki mogły zniknąć tuż po dotknięciu: obraz jest wtedy bliższy pustej tarczy niż poprzedniemu
+        if (n && clean && old && changed(f, clean) < changed(f, old)) { empty(f); return 'clean'; }
+        base = f; if (!n) clean = f; return null;
+      }
       const d = changed(f, base);
       if (d < NEW) { if (!n) empty(f); return null; }
       if (n && clean && changed(f, clean) < NEW) { empty(f); return 'clean'; }
       if (d > MOVED) { if (calm < 8) return null; empty(f); return 'moved'; }
       if (done || n >= 3) { if (calm < 4) return null; empty(f); return 'clean'; }
-      n++; base = f; return 'dart';
+      n++; spot = whereChanged(f, base); base = f; return 'dart';
     },
   };
 }
