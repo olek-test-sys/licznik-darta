@@ -16,6 +16,11 @@ const average = vs => {
   const darts = vs.reduce((a, v) => a + visitDarts(v), 0);
   return darts ? (vs.reduce((a, v) => a + v.scored, 0) / darts) * 3 : null;
 };
+// Skuteczność w podanych kolejkach: podwójne i potrójna 20, każda jako { hits, n, pct }
+export function accuracy(visits) {
+  const rate = a => { const hits = a.filter(Boolean).length; return { hits, n: a.length, pct: pct(hits, a.length) }; };
+  return { doubles: rate(visits.flatMap(v => v.attempts.map(a => a.hit))), t20: rate(visits.flatMap(v => v.t20)) };
+}
 const mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 const pct = (a, b) => (b ? (a / b) * 100 : null);
 
@@ -108,7 +113,7 @@ export function compute(picks) {
     treblePct: pct(hits.T, darts), missPct: pct(hits.M, darts),
     topSectors: [...sectors].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([s, n]) => ({ sector: s, pct: pct(n, darts) })),
     variants: [...variants].map(([name, a]) => ({ name, won: a.length, best: Math.min(...a), avg: mean(a) })),
-    trend, regions,
+    trend, regions, t20: accuracy(visits).t20,
     phases: phases.map(average), firstLeg: average(firstLeg), lastLeg: average(lastLeg),
     finishes: finishes.map(f => ({ ...f, pct: pct(f.won, f.n) })),
     byVisit: byVisit.map(vs => ({ avg: average(vs), n: vs.length })),

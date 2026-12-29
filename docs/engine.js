@@ -42,7 +42,7 @@ export function replay(match) {
     setIndex: 0, legIndex: 0, finished: false, winner: null, justWonLeg: false, justWonSet: false,
   };
 
-  const newVisit = () => { st.visit = { p: st.turn, darts: [], pts: [], before: st.scores[st.turn], openedBefore: st.opened[st.turn], attempts: [] }; };
+  const newVisit = () => { st.visit = { p: st.turn, darts: [], pts: [], before: st.scores[st.turn], openedBefore: st.opened[st.turn], attempts: [], t20: [] }; };
   const newLeg = () => {
     const starter = (st.setIndex + st.legIndex) % n;
     st.scores = Array(n).fill(cfg.start);
@@ -63,6 +63,8 @@ export function replay(match) {
     st.justWonLeg = st.justWonSet = false;
     const p = st.turn, v = st.visit;
     v.darts.push(d);
+    // Rzut na T20: zakładamy go zawsze, gdy po trafieniu dałoby się jeszcze grać dalej (lub skończyć przy końcu dowolnym)
+    if (st.opened[p] && st.scores[p] >= (cfg.doubleOut ? 62 : 60)) v.t20.push(d === 'T20');
     if (!st.opened[p] && isDouble(d)) st.opened[p] = true;
     v.pts.push(st.opened[p] ? points(d) : 0); // punkty faktycznie zaliczone
 

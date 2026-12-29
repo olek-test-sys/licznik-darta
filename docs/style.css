@@ -97,6 +97,7 @@ dialog::backdrop { background: #000b; } dialog h1 { margin-bottom: 6px; overflow
 dialog input { width: 100%; min-height: 52px; background: var(--bg); border: 2px solid var(--line); border-radius: 10px; padding: 0 14px; }
 table { width: 100%; border-collapse: collapse; margin-top: 14px; font-variant-numeric: tabular-nums; }
 th, td { padding: 8px 4px; text-align: right; border-top: 1px solid var(--line); overflow-wrap: anywhere; } th:first-child, td:first-child { text-align: left; color: var(--dim); font-weight: 400; }
+.sums td small { display: block; color: var(--dim); font-size: 12px; white-space: nowrap; }
 thead th { border: 0; font-size: 14px; }
 
 .live { display: flex; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 14px; color: var(--now-dim); }
@@ -154,7 +155,7 @@ dialog input[type=range] { min-height: 48px; padding: 0; border: 0; background: 
 .months { margin-top: 0; } .months small { display: block; font-size: 12px; } .months .up { color: var(--green-ink); } .months .down { color: var(--red-ink); }
 .goal { background: var(--panel); border-radius: 14px; padding: 8px 16px 14px; display: grid; gap: 8px; } .goal > div { display: flex; justify-content: space-between; align-items: center; } .goal > div b { font: 700 26px/1 var(--num); margin-left: 6px; } .goal .plain { margin-right: -16px; }
 .winbox:focus-visible { outline: none; }
-.winbox { max-height: calc(100dvh - 290px); overflow-y: auto; } /* przyciski pod spodem są zawsze widoczne */
+.winbox { max-height: calc(100dvh - 290px); overflow-y: auto; padding-right: 8px; } /* przyciski pod spodem są zawsze widoczne */
 
 /* poprawianie lotki, uciekające lotki, kopia */
 button.pl { text-align: left; min-height: 0; font: inherit; border-radius: 10px; }

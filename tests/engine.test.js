@@ -261,3 +261,13 @@ test('część pojedynczego pola nie zmienia gry, a statystyki ją rozróżniaj�
   assert.match(svg, /Pojedyncza 20 przy środku: 3 z 9 lotek, 33%\. Bez podanej części: 1"/); assert.match(svg, /Pojedyncza 5 przy podwójnej: 1 z 9 lotek, 11%"/);
   assert.match(svg, /bez podanej części pola: 1 z 9/); assert.doesNotMatch(board({ S20i: 1 }, 1), /bez podanej części/);
 });
+test('skuteczność potrójnej 20 liczy tylko rzuty, przy których T20 ma sens', async () => {
+  const { accuracy } = await import('../docs/stats.js');
+  const s = compute([{ match: mk('T20 S20i M T20 T20 T20 T20 S1 D20', {}, 1), p: 0 }]); // 501-80-180 = 241, potem 181, 180, 140
+  assert.deepEqual(s.t20, { hits: 5, n: 9, pct: 500 / 9 });
+  const at = (start, darts, extra = {}) => compute([{ match: mk(darts, { start, ...extra }, 1), p: 0 }]).t20.n;
+  assert.equal(at(62, 'S1 S1 S1'), 1); assert.equal(at(61, 'S1 S1 S1'), 0); assert.equal(at(60, 'S1 S1 S1', { doubleOut: false }), 1);
+  assert.equal(at(301, 'D20 T20 S1', { doubleIn: true }), 2); assert.equal(at(301, 'S20 S20 S20', { doubleIn: true }), 0);
+  const v = replay(mk('T20 T20 T20 T20 T20 T20 T20 T19 D11 S5 S5 S5', { start: 501 }, 1)).legs[0].visits;
+  assert.deepEqual(accuracy([]).doubles, { hits: 0, n: 0, pct: null }); assert.ok(accuracy(v).t20.hits === 7);
+});

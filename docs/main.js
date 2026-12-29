@@ -1,5 +1,5 @@
 import { amend, replay, checkout, ownCheckout, ownDoubles, label, isValidDart, visitsOf } from './engine.js';
-import { compute, lastThree, forget } from './stats.js';
+import { accuracy, compute, lastThree, forget } from './stats.js';
 import { ORDER, dartAt, inputBoard } from './dartboard.js';
 import { DOUBLE_MIN, averageRange, botDart, usualDouble } from './bot.js';
 import { TARGETS, ROUND, drillTarget, drillDone, drillStats, okDrill } from './training.js';
@@ -218,11 +218,15 @@ function applyFix(r) {
   if (st.justWonLeg) showWin(st);
   else if (r.added) toast(`Brakujące lotki tej kolejki (${r.added}) to na razie pudła. Popraw je tak samo.`, 'info', 4500);
 }
-function summary(m, live = true) {
+// leg: po zakończonym legu pokazuje też skuteczność w nim, o ile mecz miał już więcej legów
+function summary(m, live = true, leg = null) {
   const all = m.players.map((_, p) => compute([{ match: m, p }]));
   const row = (t, f) => `<tr><td>${t}</td>${all.map(s => `<td>${f(s)}</td>`).join('')}</tr>`;
-  return `<table><thead><tr><th></th>${m.players.map(p => `<th>${esc(nameOf(p))}</th>`).join('')}</tr></thead><tbody>
-    ${live ? `<tr><td>Ostatnie 3 lotki</td>${m.players.map((_, p) => `<td>${lastThree(m, p) ?? '–'}</td>`).join('')}</tr>` : ''}${row('Pierwsze 3 kolejki', s => num(s.firstAvg))}${row('Wszystkie kolejki', s => num(s.avg))}${m.cfg.doubleOut ? row('Podwójne', s => (s.attempts ? `${s.doubleHits}/${s.attempts}` : '–')) : ''}${row('Najlepsza kolejka', s => s.bestVisit ?? '–')}</tbody></table>`;
+  const rate = x => (x.n ? `${perc(x.pct)}<small>${x.hits} z ${x.n}</small>` : '–');
+  const inLeg = leg && m.players.map((_, p) => accuracy(leg.visits.filter(v => v.p === p))), legRow = (t, k) => `<tr><td>${t}</td>${inLeg.map(a => `<td>${rate(a[k])}</td>`).join('')}</tr>`;
+  return `<table class="sums"><thead><tr><th></th>${m.players.map(p => `<th>${esc(nameOf(p))}</th>`).join('')}</tr></thead><tbody>
+    ${inLeg ? `${m.cfg.doubleOut ? legRow('Podwójne, ten leg', 'doubles') : ''}${legRow('Potrójna 20, ten leg', 't20')}` : ''}${m.cfg.doubleOut ? row(inLeg ? 'Podwójne, cały mecz' : 'Podwójne', s => rate({ hits: s.doubleHits, n: s.attempts, pct: s.doublePct })) : ''}${row(inLeg ? 'Potrójna 20, cały mecz' : 'Potrójna 20', s => rate(s.t20))}
+    ${live ? `<tr><td>Ostatnie 3 lotki</td>${m.players.map((_, p) => `<td>${lastThree(m, p) ?? '–'}</td>`).join('')}</tr>` : ''}${row('Pierwsze 3 kolejki', s => num(s.firstAvg))}${row('Wszystkie kolejki', s => num(s.avg))}${row('Najlepsza kolejka', s => s.bestVisit ?? '–')}</tbody></table>`;
 }
 // ---------- podsumowanie na tle zwykłej formy ----------
 const RECORDS = { visit: ['najlepsza kolejka', v => v], avg: ['najwyższa średnia meczu', v => num(v)], checkout: ['najwyższe zamknięcie', v => v], leg: ['najkrótszy leg', v => dartsTxt(v)] };
@@ -244,7 +248,7 @@ function showWin(st) {
   const leg = st.legs.filter(l => l.winner !== null).at(-1), w = leg.winner;
   const vs = leg.visits.filter(v => v.p === w), darts = vs.reduce((a, v) => a + v.darts.length, 0);
   const who = esc(nameOf(current.players[w]));
-  openDialog(`<div class="winbox"><h1>${st.finished ? 'Mecz' : st.justWonSet ? 'Set' : 'Leg'} dla: ${who}</h1><p class="note">Zamknięcie ${vs.at(-1).before}, leg w ${darts} ${darts === 1 ? 'lotce' : 'lotkach'}</p>${st.finished ? reviewHtml(current) : ''}${summary(current, !st.finished)}</div>
+  openDialog(`<div class="winbox"><h1>${st.finished ? 'Mecz' : st.justWonSet ? 'Set' : 'Leg'} dla: ${who}</h1><p class="note">Zamknięcie ${vs.at(-1).before}, leg w ${darts} ${darts === 1 ? 'lotce' : 'lotkach'}</p>${st.finished ? reviewHtml(current) : ''}${summary(current, !st.finished, st.legs.filter(l => l.winner !== null).length > 1 ? leg : null)}</div>
     <div class="stack">${st.finished ? `<button class="primary go" data-act="finish">Zapisz mecz</button><button data-act="rematch">Zapisz i zagraj rewanż${current.players.length > 1 ? `<small class="note">zaczyna ${esc(nameOf(current.players[1]))}</small>` : ''}</button>` : '<button class="primary go" data-act="close">Następny leg</button>'}
     <button class="plain" data-act="undo">Cofnij ostatnią lotkę</button></div>`, st.finished);
   guardUntil = Date.now() + 500;
