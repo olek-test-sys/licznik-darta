@@ -271,3 +271,32 @@ test('skuteczność potrójnej 20 liczy tylko rzuty, przy których T20 ma sens',
   const v = replay(mk('T20 T20 T20 T20 T20 T20 T20 T19 D11 S5 S5 S5', { start: 501 }, 1)).legs[0].visits;
   assert.deepEqual(accuracy([]).doubles, { hits: 0, n: 0, pct: null }); assert.ok(accuracy(v).t20.hits === 7);
 });
+test('trening zamknięć: próby, fura, powrót wyniku i limit kolejek', async () => {
+  const { replayClosing, closingStats, okClosing } = await import('../docs/closing.js'), { drillStats } = await import('../docs/training.js');
+  const plan = [32, 40, 16, 20, 24, 8, 36, 12, 4, 50], d = (darts, x = {}) => ({ id: 'a', player: 'x', at: 1, kind: 'close', mode: 'auto', level: 1, plan, darts: darts.split(' ').filter(Boolean), ...x });
+  let r = replayClosing(d('S16i M D8')); assert.ok(r.tries[0].closed); assert.equal(r.cur.score, 40);
+  assert.deepEqual(r.tries[0].attempts, [{ target: 16, hit: false }, { target: 8, hit: false }, { target: 8, hit: true }]);
+  r = replayClosing(d('S16 S15')); assert.equal(r.cur.left, 32); assert.ok(r.cur.visits[0].bust); assert.deepEqual(r.visit, []); // zostaje 1
+  r = replayClosing(d('S16 S16')); assert.equal(r.cur.left, 32); // zero bez podwójnej to też fura
+  const miss = Array(9).fill('M').join(' ');
+  r = replayClosing(d(miss)); assert.equal(r.tries.length, 1); assert.ok(!r.tries[0].closed); assert.equal(r.cur.score, 40); assert.equal(r.plan[2], 32);
+  r = replayClosing(d(Array(90).fill('M').join(' '))); assert.ok(r.done); assert.equal(r.tries.length, 10); assert.equal(r.closed, 0);
+  assert.ok(Math.max(...r.tries.map(t => r.tries.filter(x => x.score === t.score).length)) <= 2);
+  assert.equal(replayClosing(d(miss, { mode: 'one' })).plan[2], 16);
+  const full = d('D16 D20 D8 D10 D12 D4 D18 ' + Array(27).fill('M').join(' ')), s = closingStats([full], 'x');
+  assert.deepEqual([s.rounds[0].closed, s.level, s.tries, s.closed], [7, 2, 10, 7]); assert.equal(s.hits, 7); assert.equal(closingStats([full], 'y').tries, 0);
+  assert.ok(okClosing(full)); assert.ok(!okClosing({ ...full, plan: [169] })); assert.ok(!okClosing({ ...full, darts: ['X1'] })); assert.equal(drillStats([full], 'x').attempts, 0);
+});
+test('trening zamknięć: plan rundy pasuje do poziomu i statystyk gracza', async () => {
+  const { makePlan, canClose, ranked } = await import('../docs/closing.js');
+  assert.ok(canClose(170) && canClose(2)); assert.ok(!canClose(169) && !canClose(1) && !canClose(32.5) && !canClose(NaN));
+  assert.deepEqual(ranked([]).list.slice(0, 3), [16, 20, 8]);
+  const mine = [{ target: 18, attempts: 40, hits: 16 }, { target: 6, attempts: 30, hits: 9 }, { target: 16, attempts: 60, hits: 2 }, { target: 20, attempts: 60, hits: 2 }], best = ranked(mine).list.slice(0, 3).map(x => x * 2);
+  assert.ok(best.includes(36) && best.includes(12) && !best.includes(32));
+  const inside = { 1: n => best.includes(n), 3: n => n > 40 && n <= 60, 4: n => n > 60 && n <= 100 };
+  for (let k = 0; k < 200; k++) for (const level of [1, 2, 3, 4]) {
+    const p = makePlan(level, mine); assert.equal(p.length, 10); assert.ok(p.every(canClose));
+    if (inside[level]) { assert.ok(inside[level](p[0])); assert.equal(p.filter(inside[level]).length, 7); }
+    assert.equal(p.filter(n => n > 40).length, { 1: 1, 2: 1, 3: 8, 4: 8 }[level]);
+  }
+});

@@ -10,7 +10,7 @@ export const okDrill = d => d && typeof d.id === 'string' && typeof d.player ===
 export function drillStats(list, player) {
   const by = new Map(TARGETS.map(t => [t, { target: t, attempts: 0, hits: 0 }])), rounds = [];
   for (const d of list) {
-    if (d.player !== player) continue;
+    if (d.kind === 'close' || d.player !== player) continue; // zamknięcia mają własne statystyki
     [...d.hits].forEach((h, i) => { const x = by.get(drillTarget(d, i)); x.attempts++; if (h === '1') x.hits++; });
     if (drillDone(d)) rounds.push({ at: d.at, hits: [...d.hits].filter(h => h === '1').length });
   }

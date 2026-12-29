@@ -3,6 +3,7 @@ import { accuracy, compute, lastThree, forget } from './stats.js';
 import { ORDER, dartAt, inputBoard } from './dartboard.js';
 import { DOUBLE_MIN, averageRange, botDart, usualDouble } from './bot.js';
 import { TARGETS, ROUND, drillTarget, drillDone, drillStats, okDrill } from './training.js';
+import { LEVELS, MAX_LEVEL, PASS, TRIES, VISITS, canClose, closingStats, makePlan, nextLevel, okClosing, replayClosing } from './closing.js';
 import { FORM, GOALS, goalNow, months, ofPlayer, okGoal, review } from './progress.js';
 import { num, perc } from './format.js';
 import { trendChart, columns, board } from './charts.js';
@@ -27,7 +28,7 @@ let training = load('training', []);
 let drill = load('drill', null);
 let goals = load('goals', {}); // { id gracza: { kind: 'avg' | 'dbl', value } }
 let backup = load('backup', { at: 0, skip: 0 }); // at: mecze rozpoczęte później nie są w kopii, skip: przy ilu odłożono przypomnienie
-let drillSetup = { player: null, mode: 'all', target: 20 }, shown = 30;
+let drillSetup = { kind: training.at(-1)?.kind === 'close' ? 'close' : 'dbl', player: null, mode: 'all', target: 20, pick: 'auto', level: 0, score: 32 }, shown = 30;
 let setup = load('setup', { start: 501, doubleIn: false, doubleOut: true, mode: 'legs', legs: 3, sets: 2, seats: ['ja', 'ja2'] });
 let filter = { player: setup.seats.find(s => players.some(p => p.id === s)) ?? players[0]?.id, start: 0, last: 0 };
 let mod = 'S', renaming = null;
@@ -100,15 +101,15 @@ function viewHome() {
 }
 
 // ---------- gra ----------
-function viewGame() {
+function drawInput() {
   const nums = Array.from({ length: 20 }, (_, i) => `<button class="n" data-act="hit" data-n="${i + 1}"></button>`).join('');
   app.innerHTML = input === 'board' ? `<div class="game aiming"><div id="board"></div><div id="keys">${inputBoard()}
     <div class="under"><button class="undo" data-act="undo">Cofnij</button><button data-act="hit" data-n="0">Pudło</button><button class="alt" data-act="input" data-v="keys">Klawiatura</button></div></div></div>`
   : `<div class="game"><div id="board"></div><div id="keys" class="pad">
     <button class="dbl third" data-act="mod" data-v="D">Double</button><button class="trb third" data-act="mod" data-v="T">Triple</button><button class="undo" data-act="undo">Cofnij</button>
     ${nums}<button class="w6" data-act="hit" data-n="0">Pudło</button><button data-act="hit" data-n="25">25</button><button data-act="hit" data-n="50">50</button><button class="w6 alt" data-act="input" data-v="board">Tarcza</button></div></div>`;
-  mod = 'S'; drawGame();
 }
+function viewGame() { drawInput(); mod = 'S'; drawGame(); }
 // Skończona kolejka zostaje na ekranie, żeby dało się ją sprawdzić, zanim pokaże się następny gracz.
 // Kolejny rzut, "Cofnij" albo dotknięcie panelu przechodzi dalej od razu.
 let held = null, heldUntil = 0, heldTimer;
@@ -116,7 +117,7 @@ function release() { clearTimeout(heldTimer); held = null; heldUntil = 0; }
 function hold(v, ms) {
   release(); if (!ms) return;
   held = v; heldUntil = Date.now() + ms;
-  heldTimer = setTimeout(() => { release(); if (current && location.hash === '#gra') drawGame(); }, ms);
+  heldTimer = setTimeout(() => { release(); if (closing()) drawClosing(); else if (current && location.hash === '#gra') drawGame(); }, ms);
 }
 // Skuteczność podwójnych z historii gracza, liczona raz na zmianę historii
 let ownCache = new Map(), ownOf = null;
@@ -150,13 +151,17 @@ function drawGame() {
   keys.classList.toggle('wait', botTurn);
   scheduleBot();
   keys.querySelector('.undo').disabled = !humanThrew(m, st);
-  if (input === 'board') return st;
-  keys.className = `pad ${mod}${botTurn ? ' wait' : ''}`;
+  drawKeys(botTurn);
+  return st;
+}
+function drawKeys(wait = false) {
+  if (input === 'board') return;
+  const keys = $('#keys');
+  keys.className = `pad ${mod}${wait ? ' wait' : ''}`;
   keys.querySelectorAll('[data-act=mod]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === mod));
   keys.querySelectorAll('.n').forEach(b => { b.textContent = (mod === 'S' ? '' : mod) + b.dataset.n; });
   keys.querySelector('[data-n="25"]').disabled = mod !== 'S';
   keys.querySelector('[data-n="50"]').disabled = mod === 'T';
-  return st;
 }
 const hit = n => throwDart(n === 0 ? 'M' : n === 50 ? 'D25' : n === 25 ? 'S25' : mod + n);
 // ---------- bot ----------
@@ -182,6 +187,7 @@ function undoDart() {
 }
 
 function throwDart(d, byBot = false) {
+  if (closing()) return throwClosing(d);
   if (replay(current).finished) return showWin(replay(current));
   if (!byBot && isBotPlayer(current.players[replay(current).turn])) return;
   const before = replay(current), player = before.turn;
@@ -454,15 +460,87 @@ function viewTraining() {
   const ds = drillSetup;
   if (!players.some(p => p.id === ds.player)) ds.player = filter.player;
   const s = drillStats(training, ds.player), rounds = s.rounds.slice(-8);
-  app.innerHTML = `<div class="page">${nav('training')}<div><h1>Trening podwójnych</h1><p class="note">Wyniki treningu są osobno i nie zmieniają statystyk z meczów.</p></div>
-    <div class="stack"><div class="chips">${players.map(p => `<button data-act="drillSet" data-k="player" data-v="${esc(p.id)}" aria-pressed="${ds.player === p.id}">${esc(p.name)}</button>`).join('')}</div>
-      <div class="seg">${[['all', 'Wszystkie po kolei'], ['one', 'Jedno pole']].map(([v, t]) => `<button data-act="drillSet" data-k="mode" data-v="${v}" aria-pressed="${ds.mode === v}">${t}</button>`).join('')}</div>
+  const top = `<div class="page">${nav('training')}<div><h1>Trening</h1><p class="note">Wyniki treningu są osobno i nie zmieniają statystyk z meczów.</p></div>
+    <div class="stack"><div class="seg">${[['dbl', 'Podwójne'], ['close', 'Zamknięcia']].map(([v, t]) => `<button data-act="drillSet" data-k="kind" data-v="${v}" aria-pressed="${ds.kind === v}">${t}</button>`).join('')}</div>
+      <div class="chips">${players.map(p => `<button data-act="drillSet" data-k="player" data-v="${esc(p.id)}" aria-pressed="${ds.player === p.id}">${esc(p.name)}</button>`).join('')}</div>
+`;
+  const start = `<div class="sticky">${drill ? `<button class="primary go" data-act="drillResume">Dokończ: ${drill.kind === 'close' ? 'zamknięcia' : 'podwójne'}</button>` : ''}<button class="${drill ? '' : 'primary go'}" data-act="drillStart">${drill ? 'Nowy trening' : 'Rozpocznij trening'}</button></div></div>`;
+  if (ds.kind === 'close') { app.innerHTML = top + closingSetup() + start; return; }
+  app.innerHTML = `${top}      <div class="seg">${[['all', 'Wszystkie po kolei'], ['one', 'Jedno pole']].map(([v, t]) => `<button data-act="drillSet" data-k="mode" data-v="${v}" aria-pressed="${ds.mode === v}">${t}</button>`).join('')}</div>
       ${ds.mode === 'all' ? '<p class="note">Po 3 lotki na każdą podwójną od D1 do D20 i na środek. Razem 63 lotki.</p>' : `<div class="targets">${TARGETS.map(t => `<button data-act="drillSet" data-k="target" data-v="${t}" aria-pressed="${ds.target === t}">${dName(t)}</button>`).join('')}</div>${s.weakest ? `<p class="note">Najsłabiej idzie Ci ${dName(s.weakest.target)}: ${perc(s.weakest.pct)}.</p>` : ''}`}</div>
     ${s.attempts ? `<section class="hero"><div class="cream"><b>${perc(s.pct)}</b><small>trafionych podwójnych, ${s.hits} z ${s.attempts}</small></div><div class="cream"><b>${s.best ?? '–'}</b><small>najlepsza pełna runda, trafienia na ${ROUND} lotki</small></div></section>
     ${rounds.length > 1 ? `<section><h2>Trafienia w kolejnych rundach</h2>${columns(rounds.map(r => { const d = new Date(r.at).toLocaleDateString('pl-PL', { day: 'numeric', month: 'numeric' }); return { name: d, value: r.hits, text: String(r.hits), tip: `${d}: ${r.hits} trafień, ${perc((r.hits / ROUND) * 100)}` }; }), 'data rundy')}</section>` : ''}
     <section><h2>Każda podwójna osobno</h2>${s.targets.map(d => `<div class="dbl-row"><b>${dName(d.target)}</b><span class="track"><i style="width:${d.pct}%"></i></span><span>${perc(d.pct)} (${d.hits} z ${d.attempts})</span></div>`).join('')}</section>` : ''}
-    <div class="sticky">${drill ? '<button class="primary go" data-act="drillResume">Dokończ trening</button>' : ''}<button class="${drill ? '' : 'primary go'}" data-act="drillStart">${drill ? 'Nowy trening' : 'Rozpocznij trening'}</button></div></div>`;
+    ${start}`;
 }
+// ---------- trening zamknięć ----------
+const closing = () => location.hash === '#rzuty' && drill?.kind === 'close';
+const closeTxt = n => plural(n, 'zamknięcie', 'zamknięcia', 'zamknięć');
+function newClosing() {
+  const ds = drillSetup, level = ds.level || closingStats(training, ds.player).level, one = ds.pick === 'one';
+  return { id: uid(), player: ds.player, at: Date.now(), kind: 'close', mode: ds.pick, level, plan: one ? Array(TRIES).fill(ds.score) : makePlan(level, ofPlayer(history, ds.player).doubles), darts: [] };
+}
+function closingSetup() {
+  const ds = drillSetup, s = closingStats(training, ds.player), level = ds.level || s.level, rounds = s.rounds.slice(-8), own = ownFor(ds.player);
+  const bad = !canClose(ds.score);
+  return `<div class="seg">${[['auto', 'Dobrane dla mnie'], ['one', 'Jeden wynik']].map(([v, t]) => `<button data-act="drillSet" data-k="pick" data-v="${v}" aria-pressed="${ds.pick === v}">${t}</button>`).join('')}</div>
+      ${ds.pick === 'auto' ? `<div class="seg" role="group" aria-label="Poziom">${[1, 2, 3, 4].map(n => `<button data-act="drillSet" data-k="level" data-v="${n}" aria-pressed="${level === n}">${n}</button>`).join('')}</div>
+      <p class="note"><b>Poziom ${level}: ${LEVELS[level]}.</b> ${level > 2 ? '' : own ? 'Dobrane z Twoich meczów. ' : 'W Twoich meczach jest jeszcze za mało rzutów na podwójne, więc zaczynamy od wygodnych wyników. '}W rundzie jest ${TRIES} prób: 7 z tego poziomu, 2 na słabszych podwójnych i 1 trudniejsza. Od ${PASS} zamknięć ${level < MAX_LEVEL ? 'przechodzisz wyżej' : 'masz zaliczony najwyższy poziom'}.</p>`
+    : `<div class="targets">${[16, 24, 32, 36, 40, 50, 56].map(n => `<button data-act="drillSet" data-k="score" data-v="${n}" aria-pressed="${ds.score === n}">${n}</button>`).join('')}</div>
+      <label class="row"><span>Inny wynik, od 2 do 170</span><input id="closeScore" type="number" inputmode="numeric" min="2" max="170" value="${ds.score}"></label>${bad ? '<p class="note">Tego wyniku nie da się zamknąć jedną kolejką. Wybierz inny.</p>' : ''}`}
+      <p class="note">Na każdą próbę masz ${VISITS} kolejki, czyli najwyżej ${VISITS * 3} lotek.</p></div>
+    ${s.tries ? `<section class="hero"><div class="cream"><b>${perc(s.closedPct)}</b><small>zamkniętych prób, ${s.closed} z ${s.tries}</small></div><div class="cream"><b>${perc(s.pct)}</b><small>trafionych podwójnych, ${s.hits} z ${s.attempts}</small></div></section>` : ''}
+    ${rounds.length > 1 ? `<section><h2>Zamknięcia w kolejnych rundach</h2>${columns(rounds.map(r => ({ name: 'poz. ' + r.level, value: r.closed, text: String(r.closed), tip: `${new Date(r.at).toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' })}, poziom ${r.level}: ${closeTxt(r.closed)} na ${TRIES} prób` })), 'poziom rundy')}</section>` : ''}
+    ${s.scores.length ? `<section><h2>Najczęściej ćwiczone wyniki</h2>${s.scores.slice(0, 12).map(x => `<div class="dbl-row"><b>${x.score}</b><span class="track"><i style="width:${(x.closed / x.tries) * 100}%"></i></span><span>${x.closed} z ${x.tries} (${perc((x.closed / x.tries) * 100)})</span></div>`).join('')}</section>` : ''}`;
+}
+function viewClosing() { drawInput(); mod = 'S'; drawClosing(); if (replayClosing(drill).done) closingDone(); }
+// held: { t: próba, v: kolejka, end: czy próba się skończyła }
+function drawClosing() {
+  const r = replayClosing(drill), h = held, t = h ? h.t : r.cur ?? r.tries.at(-1), darts = h ? h.v.darts : r.cur ? r.visit : t.visits.at(-1).darts;
+  const no = h ? r.tries.indexOf(t) + 1 || r.tries.length + 1 : Math.min(TRIES, r.tries.length + 1), visitNo = h ? t.visits.indexOf(h.v) + 1 : Math.min(VISITS, t.visits.length + 1);
+  const left = h ? h.v.after : t.left;
+  let hint = '';
+  if (h) hint = h.end ? (t.closed ? `Zamknięte<b class="got">${t.score}</b>` : `Nie tym razem<b>${t.back ? 'wróci później' : 'dalej następny'}</b>`) : h.v.bust ? '<b class="got">Fura!</b>' : `Zostało<b class="got">${left}</b>`;
+  else if (r.cur) {
+    const own = ownFor(drill.player), way = ownCheckout(left, 3 - darts.length, own), set = way ? null : ownCheckout(left, 3, own);
+    hint = way ? `Zamknięcie<b>${way.map(label).join(' ')}</b>` : set ? `Na ustawienie<b>${label(set[0])}</b>` : '';
+  }
+  $('#board').innerHTML = `<div class="bar"><button data-act="drillQuit">Zakończ</button><span>próba ${no} z ${TRIES}</span><span class="tail">${drill.mode === 'auto' ? 'poziom ' + drill.level : 'jeden wynik'}</span></div>
+    <div class="dots" role="img" aria-label="Zamknięte ${r.closed} z ${r.tries.length}">${Array.from({ length: TRIES }, (_, i) => { const x = r.tries[i]; return `<i class="${x ? (x.closed ? 'yes' : 'no') : i === no - 1 ? 'cur' : ''}">${x ? (x.closed ? '✓' : '×') : ''}</i>`; }).join('')}</div>
+    <div class="now ${h ? 'held' : ''} ${h && (h.v.bust || (h.end && !t.closed)) ? 'bust' : ''}" ${h ? 'data-act="skip"' : ''}><div class="who"><span>Zamknij ${t.score}</span><span>${h ? 'Dalej ›' : `kolejka ${visitNo} z ${VISITS}`}</span></div>
+      <div class="mid"><div class="rem">${left}</div><div class="hint">${hint}</div></div>
+      <div class="slots three">${[0, 1, 2].map(i => `<span class="${darts[i] ? 'in' : ''}">${darts[i] ? label(darts[i]) : ''}</span>`).join('')}</div>
+      <div class="live"><span>Zamknięte <b>${r.closed} z ${r.tries.length}</b></span><span>${esc(players.find(p => p.id === drill.player)?.name ?? '')}</span></div></div>`;
+  $('#keys .undo').disabled = !drill.darts.length;
+  drawKeys();
+}
+function throwClosing(d) {
+  if (replayClosing(drill).done) return closingDone();
+  release(); drill.darts.push(d); save('drill', drill); mod = 'S'; navigator.vibrate?.(12);
+  const r = replayClosing(drill);
+  if (!r.visit.length) {
+    const end = !r.cur || !r.cur.visits.length, t = end ? r.tries.at(-1) : r.cur;
+    // koniec próby zawsze widać choć chwilę, bo potem od razu zmienia się wynik do zamknięcia
+    if (!r.done) hold({ t, v: t.visits.at(-1), end }, Math.max(end ? 1500 : 0, holdSec * 1000));
+  }
+  drawClosing();
+  if (r.done) closingDone();
+}
+function closingDone() {
+  const r = replayClosing(drill), one = drill.mode === 'one', next = nextLevel(drill.level, r.closed), at = r.tries.flatMap(t => t.attempts), hits = at.filter(a => a.hit).length;
+  const says = one ? '' : r.closed < PASS ? `Do następnego poziomu trzeba ${PASS} zamknięć, zabrakło ${PASS - r.closed}.` : next > drill.level ? `Przechodzisz na poziom ${next}: ${LEVELS[next].toLowerCase()}.` : 'Najwyższy poziom zaliczony.';
+  openDialog(`<h1>${!one && next > drill.level ? 'Poziom zaliczony!' : 'Runda ukończona'}</h1><p>Zamknięte <b>${r.closed} z ${TRIES}</b>. ${says}</p><p class="note">${at.length ? `Podwójne: ${hits} z ${at.length}, czyli ${perc((hits / at.length) * 100)}.` : 'Bez rzutów na podwójną.'}</p>
+    <div class="tries">${r.tries.map(t => `<span class="${t.closed ? 'yes' : ''}">${t.score} ${t.closed ? '✓' : '×'}</span>`).join('')}</div>
+    <div class="stack"><button class="primary go" data-act="closeAgain">Zapisz i graj następną</button><button data-act="closeSave">Zapisz i zakończ</button><button class="plain" data-act="undo">Cofnij ostatnią lotkę</button></div>`, true);
+  guardUntil = Date.now() + 500;
+}
+function keepClosing() {
+  if (drill.darts.length && !save('training', [...training, drill])) return false;
+  if (drill.darts.length) training = [...training, drill];
+  drill = null; save('drill', null); if (dlg.open) dlg.close(); return true;
+}
+function endClosing() { if (keepClosing()) go('trening'); }
+// ---------- trening podwójnych, rzuty ----------
 function viewDrill() {
   const d = drill, n = d.hits.length, done = drillDone(d), i = done ? n - 1 : n, from = i - (i % 3), hits = [...d.hits].filter(x => x === '1').length;
   app.innerHTML = `<div class="game drill"><div class="bar"><button data-act="drillQuit">Zakończ</button><span>${d.mode === 'all' ? `pole ${Math.floor(i / 3) + 1} z ${TARGETS.length}` : dartsTxt(n)}</span><span style="width:80px"></span></div>
@@ -514,7 +592,7 @@ $('#file').addEventListener('change', async e => {
   let restored = 0;
   try {
     const d = JSON.parse(await f.text());
-    if (d.app !== 'licznik-darta' || !d.history.every(okMatch) || !d.players.every(p => typeof p.id === 'string' && typeof p.name === 'string') || !(d.training ?? []).every(okDrill)) throw 0;
+    if (d.app !== 'licznik-darta' || !d.history.every(okMatch) || !d.players.every(p => typeof p.id === 'string' && typeof p.name === 'string') || !(d.training ?? []).every(x => (x?.kind === 'close' ? okClosing(x) : okDrill(x)))) throw 0;
     const known = new Set([...history.map(m => m.id), current?.id]);
     const added = d.history.filter(m => !known.has(m.id));
     // mecz już znany bierzemy z kopii tylko wtedy, gdy przywraca wyczyszczonego gracza
@@ -553,7 +631,7 @@ const actions = {
   botEdit: b => { const x = parseBot(setup.seats[Number(b.v)], setup.seats); botForm = { index: Number(b.v), ...x, own: x.dbl !== usualFor(x.level, setup.seats) }; botDialog(); },
   botLevel: b => { const f = botForm; if ((f.level === 'auto') === (b.v === 'auto')) return; f.level = b.v === 'auto' ? 'auto' : String(myLevel(setup.seats)); if (!f.own) f.dbl = usualFor(f.level, setup.seats); botDialog(); },
   botSave: () => { const f = botForm, seat = `bot:${f.level}:${f.dbl}`; if (f.index === null) setup.seats.push(seat); else setup.seats[f.index] = seat; dlg.close(); saveSetup(); },
-  skip: () => { release(); drawGame(); },
+  skip: () => { release(); closing() ? drawClosing() : drawGame(); },
   fixList: b => fixList(b.v),
   fix: b => { const v = Number(b.v), i = Number(b.i), d = visitsOf(replay(current))[v]?.darts[i]; if (!d) return; fixing = { v, i, mod: d === 'M' || d.endsWith('25') ? 'S' : d[0], part: /[io]$/.exec(d)?.[0] ?? '' }; fixDialog(); },
   fixPart: b => { fixing.part = b.v; fixDialog(); },
@@ -569,10 +647,10 @@ const actions = {
   rename: b => { renaming = b.v ?? filter.player; nameForm('Zmień nazwę gracza', 'rename', players.find(p => p.id === renaming)?.name); },
   start: () => (current?.darts.length ? openDialog(`<h1>Masz niedokończony mecz</h1><p class="note">Rozpoczęcie nowego zakończy go. Rzucone kolejki zostaną w statystykach.</p><div class="stack"><button class="primary go" data-act="startNow">Rozpocznij nowy</button>${cancelBtn}</div>`) : actions.startNow()),
   startNow: () => { if (dlg.open) dlg.close(); if (archive()) startMatch(); },
-  mod: b => { release(); mod = mod === b.v ? 'S' : b.v; drawGame(); },
+  mod: b => { release(); mod = mod === b.v ? 'S' : b.v; closing() ? drawClosing() : drawGame(); },
   hit: b => hit(Number(b.n)),
-  undo: () => { if (dlg.open) dlg.close(); release(); undoDart(); save('current', current); mod = 'S'; toastEl.className = ''; drawGame(); },
-  input: b => { input = b.v; save('input', input); viewGame(); },
+  undo: () => { if (dlg.open) dlg.close(); release(); if (closing()) { drill.darts.pop(); save('drill', drill); mod = 'S'; return drawClosing(); } undoDart(); save('current', current); mod = 'S'; toastEl.className = ''; drawGame(); },
+  input: b => { input = b.v; save('input', input); closing() ? viewClosing() : viewGame(); },
   matchStats: () => openDialog(`<h1>Ten mecz</h1>${summary(current)}<div class="stack"><button class="primary go" data-act="close">Wróć do gry</button></div>`),
   quit: () => openDialog(`<h1>Zakończyć mecz?</h1><div class="stack"><button class="primary go" data-act="pause">Dokończę później</button><button data-act="finish">Zakończ i zachowaj w statystykach</button><button class="danger" data-act="discard">Usuń ten mecz</button><button class="plain" data-act="close">Wróć do gry</button></div>`),
   pause: () => { dlg.close(); go(''); },
@@ -583,12 +661,14 @@ const actions = {
   openMatch: b => go('mecz-' + b.v), more: () => { shown += 30; const y = scrollY; viewHistory(); window.scrollTo(0, y); },
   delMatch: b => openDialog(`<h1>Usunąć ten mecz?</h1><p class="note">Zniknie z historii i ze statystyk wszystkich graczy. Tego nie da się cofnąć bez kopii danych.</p><div class="stack"><button class="danger" data-act="delMatchNow" data-v="${esc(b.v)}">Usuń mecz</button>${cancelBtn}</div>`),
   delMatchNow: b => { const h = history.filter(m => m.id !== b.v); if (!save('history', h)) return; history = h; dlg.close(); go('historia'); },
-  drillSet: b => { drillSetup[b.k] = b.k === 'target' ? Number(b.v) : b.v; const y = scrollY; viewTraining(); window.scrollTo(0, y); },
-  drillStart: () => { if (drill?.hits) { if (!save('training', [...training, drill])) return; training = [...training, drill]; } drill = { id: uid(), player: drillSetup.player, at: Date.now(), mode: drillSetup.mode, target: drillSetup.target, hits: '' }; save('drill', drill); go('rzuty'); },
+  drillSet: b => { drillSetup[b.k] = ['target', 'level', 'score'].includes(b.k) ? Number(b.v) : b.v; if (b.k === 'player') drillSetup.level = 0; const y = scrollY; viewTraining(); window.scrollTo(0, y); },
+  drillStart: () => { if (drillSetup.kind === 'close' && drillSetup.pick === 'one' && !canClose(drillSetup.score)) return toast('Tego wyniku nie da się zamknąć jedną kolejką.', 'info', 3000); if (drill?.hits || drill?.darts?.length) { if (!save('training', [...training, drill])) return; training = [...training, drill]; } drill = drillSetup.kind === 'close' ? newClosing() : { id: uid(), player: drillSetup.player, at: Date.now(), mode: drillSetup.mode, target: drillSetup.target, hits: '' }; save('drill', drill); go('rzuty'); },
   drillResume: () => go('rzuty'),
   drillHit: b => { drill.hits += b.v; save('drill', drill); navigator.vibrate?.(12); if (drillDone(drill)) endDrill(); else viewDrill(); },
   drillUndo: () => { drill.hits = drill.hits.slice(0, -1); save('drill', drill); viewDrill(); },
-  drillQuit: () => endDrill(),
+  drillQuit: () => (closing() ? endClosing() : endDrill()),
+  closeSave: () => { drillSetup.level = 0; endClosing(); },
+  closeAgain: () => { const pick = drill.mode, score = drill.plan[0]; if (!keepClosing()) return; Object.assign(drillSetup, { kind: 'close', player: training.at(-1).player, pick, level: 0, ...(pick === 'one' ? { score } : {}) }); drill = newClosing(); save('drill', drill); viewClosing(); },
   // po zmianie części jej początek jest tuż pod przyklejonymi przyciskami
   statPart: b => { const el = $('.parts'), y = scrollY; el.style.position = 'static'; const top = el.getBoundingClientRect().top + y; statPart = b.v; viewStats(); window.scrollTo(0, Math.min(y, top)); },
   filter: b => { filter[b.k] = b.k === 'player' ? b.v : Number(b.v); viewStats(); },
@@ -612,6 +692,7 @@ const actions = {
   export: exportData, import: () => $('#file').click(),
 };
 document.addEventListener('click', e => { if (Date.now() < guardUntil && dlg.contains(e.target)) return; const b = e.target.closest('[data-act]'); if (b && !b.disabled) actions[b.dataset.act](b.dataset); });
+document.addEventListener('change', e => { if (e.target.id === 'closeScore') { drillSetup.score = Math.round(Number(e.target.value)); const y = scrollY; viewTraining(); window.scrollTo(0, y); } });
 document.addEventListener('submit', e => {
   const n = new FormData(e.target).get('n').trim();
   if (!n) { e.preventDefault(); return; }
@@ -679,7 +760,7 @@ function render() {
   else if (h === 'historia') viewHistory();
   else if (h.startsWith('mecz-')) viewMatch(h.slice(5));
   else if (h === 'trening') viewTraining();
-  else if (h === 'rzuty' && drill) viewDrill();
+  else if (h === 'rzuty' && drill) { drill.kind === 'close' ? viewClosing() : viewDrill(); }
   else viewHome();
   window.scrollTo(0, 0); keepAwake();
 }
