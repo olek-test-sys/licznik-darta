@@ -456,6 +456,8 @@ function viewMatch(id) {
 
 // ---------- trening podwójnych ----------
 const dName = t => (t === 25 ? '50' : 'D' + t);
+// Wpisy treningu danego gracza i rodzaju: podwójne albo zamknięcia
+const ofDrill = (t, { player, kind }) => t.player === player && (t.kind === 'close') === (kind === 'close');
 function viewTraining() {
   const ds = drillSetup;
   if (!players.some(p => p.id === ds.player)) ds.player = filter.player;
@@ -464,7 +466,8 @@ function viewTraining() {
     <div class="stack"><div class="seg">${[['dbl', 'Podwójne'], ['close', 'Zamknięcia']].map(([v, t]) => `<button data-act="drillSet" data-k="kind" data-v="${v}" aria-pressed="${ds.kind === v}">${t}</button>`).join('')}</div>
       <div class="chips">${players.map(p => `<button data-act="drillSet" data-k="player" data-v="${esc(p.id)}" aria-pressed="${ds.player === p.id}">${esc(p.name)}</button>`).join('')}</div>
 `;
-  const start = `<div class="sticky">${drill ? `<button class="primary go" data-act="drillResume">Dokończ: ${drill.kind === 'close' ? 'zamknięcia' : 'podwójne'}</button>` : ''}<button class="${drill ? '' : 'primary go'}" data-act="drillStart">${drill ? 'Nowy trening' : 'Rozpocznij trening'}</button></div></div>`;
+  const wipe = training.some(t => ofDrill(t, ds)) ? `<button class="danger" data-act="drillClear">Wyzeruj wyniki: ${ds.kind === 'close' ? 'zamknięcia' : 'podwójne'}</button>` : '';
+  const start = `${wipe}<div class="sticky">${drill ? `<button class="primary go" data-act="drillResume">Dokończ: ${drill.kind === 'close' ? 'zamknięcia' : 'podwójne'}</button>` : ''}<button class="${drill ? '' : 'primary go'}" data-act="drillStart">${drill ? 'Nowy trening' : 'Rozpocznij trening'}</button></div></div>`;
   if (ds.kind === 'close') { app.innerHTML = top + closingSetup() + start; return; }
   app.innerHTML = `${top}      <div class="seg">${[['all', 'Wszystkie po kolei'], ['one', 'Jedno pole']].map(([v, t]) => `<button data-act="drillSet" data-k="mode" data-v="${v}" aria-pressed="${ds.mode === v}">${t}</button>`).join('')}</div>
       ${ds.mode === 'all' ? '<p class="note">Po 3 lotki na każdą podwójną od D1 do D20 i na środek. Razem 63 lotki.</p>' : `<div class="targets">${TARGETS.map(t => `<button data-act="drillSet" data-k="target" data-v="${t}" aria-pressed="${ds.target === t}">${dName(t)}</button>`).join('')}</div>${s.weakest ? `<p class="note">Najsłabiej idzie Ci ${dName(s.weakest.target)}: ${perc(s.weakest.pct)}.</p>` : ''}`}</div>
@@ -664,6 +667,14 @@ const actions = {
   drillSet: b => { drillSetup[b.k] = ['target', 'level', 'score'].includes(b.k) ? Number(b.v) : b.v; if (b.k === 'player') drillSetup.level = 0; const y = scrollY; viewTraining(); window.scrollTo(0, y); },
   drillStart: () => { if (drillSetup.kind === 'close' && drillSetup.pick === 'one' && !canClose(drillSetup.score)) return toast('Tego wyniku nie da się zamknąć jedną kolejką.', 'info', 3000); if (drill?.hits || drill?.darts?.length) { if (!save('training', [...training, drill])) return; training = [...training, drill]; } drill = drillSetup.kind === 'close' ? newClosing() : { id: uid(), player: drillSetup.player, at: Date.now(), mode: drillSetup.mode, target: drillSetup.target, hits: '' }; save('drill', drill); go('rzuty'); },
   drillResume: () => go('rzuty'),
+  drillClear: () => {
+    const close = drillSetup.kind === 'close', going = drill && ofDrill(drill, drillSetup);
+    openDialog(`<h1>Wyzerować wyniki?</h1><p class="note">Znikną wszystkie wyniki treningu „${close ? 'Zamknięcia' : 'Podwójne'}” gracza ${esc(players.find(p => p.id === drillSetup.player)?.name ?? '')}${close ? ', a poziom wróci do 1' : ''}. Mecze i drugi trening zostaną${going ? ', rozpoczęty trening też' : ''}. Tego nie da się cofnąć bez kopii danych.</p><div class="stack"><button data-act="export">Najpierw zapisz kopię</button><button class="danger" data-act="drillClearNow">Wyzeruj</button>${cancelBtn}</div>`);
+  },
+  drillClearNow: () => {
+    const rest = training.filter(t => !ofDrill(t, drillSetup)); if (!save('training', rest)) return;
+    training = rest; drillSetup.level = 0; dlg.close(); viewTraining(); window.scrollTo(0, 0); toast('Wyniki wyzerowane', 'info', 2000);
+  },
   drillHit: b => { drill.hits += b.v; save('drill', drill); navigator.vibrate?.(12); if (drillDone(drill)) endDrill(); else viewDrill(); },
   drillUndo: () => { drill.hits = drill.hits.slice(0, -1); save('drill', drill); viewDrill(); },
   drillQuit: () => (closing() ? endClosing() : endDrill()),
