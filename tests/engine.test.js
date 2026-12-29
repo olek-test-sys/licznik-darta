@@ -300,3 +300,30 @@ test('trening zamknięć: plan rundy pasuje do poziomu i statystyk gracza', asyn
     assert.equal(p.filter(n => n > 40).length, { 1: 1, 2: 1, 3: 8, 4: 8 }[level]);
   }
 });
+
+test('kamera: pole z punktu na obrazie widzianym pod kątem', async () => {
+  const { CORNERS, homography, project, fieldAt, goodCorners } = await import('../docs/vision.js');
+  const img = [[620, 200], [900, 520], [560, 800], [330, 430]];
+  assert.ok(goodCorners(img)); assert.ok(!goodCorners([img[1], img[0], img[2], img[3]]));
+  const mm = CORNERS.map(c => c.mm), to = homography(mm, img), back = homography(img, mm);
+  for (const [p, d] of [[[0, 0], 'D25'], [[0, -103], 'T20'], [[0, -166], 'D20'], [[103, 0], 'T6'], [[0, 130], 'S3o'], [[-60, 0], 'S11i'], [[0, 180], 'M']]) assert.equal(fieldAt(project(back, project(to, p))), d);
+});
+test('kamera: wykrywa trzy lotki, wyjęcie i przesunięcie telefonu', async () => {
+  const { createWatcher } = await import('../docs/vision.js');
+  const N = 128 * 128, frame = (k, off = 0) => Uint8Array.from({ length: N }, (_, i) => 80 + off + (i % 2000 < k * 30 && i % 2000 >= 0 && i < 12000 ? 90 : 0));
+  const w = createWatcher(), feed = (f, n = 6) => Array.from({ length: n }, () => w.feed(f)).filter(Boolean);
+  assert.deepEqual(feed(frame(0)), []);
+  assert.deepEqual(feed(frame(0, 10)), []); // sama zmiana światła
+  for (const k of [1, 2, 3]) assert.deepEqual(feed(frame(k)), ['dart']);
+  assert.deepEqual(feed(frame(0)), ['clean']); assert.equal(w.darts, 0);
+  assert.deepEqual(feed(frame(1)), ['dart']); w.visitDone(); w.rebase();
+  assert.deepEqual(feed(frame(1)), []); assert.deepEqual(feed(frame(0)), ['clean']);
+  assert.deepEqual(feed(Uint8Array.from({ length: N }, (_, i) => (i % 2 ? 200 : 20)), 12), ['moved']);
+});
+test('zdjęcia: archiwum ZIP ma poprawne sumy i spis plików', async () => {
+  const { zip, crc32 } = await import('../docs/photos.js');
+  assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+  const b = new DataView(await (await zip([{ name: 'a.txt', data: new Blob(['abc']) }, { name: 'b.txt', data: new Blob(['']) }])).arrayBuffer());
+  assert.equal(b.getUint32(b.byteLength - 22, true), 0x06054b50); assert.equal(b.getUint16(b.byteLength - 12, true), 2);
+  assert.equal(b.getUint32(b.getUint32(b.byteLength - 6, true), true), 0x02014b50);
+});

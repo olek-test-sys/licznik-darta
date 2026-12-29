@@ -1,6 +1,6 @@
 // Po każdej zmianie aplikacji podnieś numer wersji - telefon pobierze wtedy nowe pliki.
-const CACHE = 'dart-24';
-const FILES = ['./', 'index.html', 'style.css', 'themes.css', 'main.js', 'engine.js', 'stats.js', 'charts.js', 'format.js', 'dartboard.js', 'bot.js', 'training.js', 'closing.js', 'progress.js', 'manifest.webmanifest', 'icons/192.png', 'icons/512.png'];
+const CACHE = 'dart-25';
+const FILES = ['./', 'index.html', 'style.css', 'themes.css', 'main.js', 'engine.js', 'stats.js', 'charts.js', 'format.js', 'dartboard.js', 'bot.js', 'training.js', 'closing.js', 'progress.js', 'vision.js', 'camera.js', 'photos.js', 'manifest.webmanifest', 'icons/192.png', 'icons/512.png'];
 self.addEventListener('install', e => e.waitUntil(
   caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(
