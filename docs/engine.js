@@ -1,24 +1,27 @@
 // Zasady gry. Mecz to ustawienia + lista lotek; cały stan wynika z ich odtworzenia,
 // dlatego "Cofnij" to po prostu usunięcie ostatniej lotki.
 // Zapis lotki: S20, D16, T19, S25 (zewnętrzny bull), D25 (środek, 50), M (pudło).
+// Pojedyncza może mieć podaną część pola: S20i (przy środku) albo S20o (przy podwójnej).
+// Samo S20 to rzut bez tej informacji: starszy albo wpisany z klawiatury. W grze wszystkie trzy znaczą to samo.
 
 export const mult = d => (d === 'M' ? 0 : { S: 1, D: 2, T: 3 }[d[0]]);
-export const sector = d => (d === 'M' ? 0 : Number(d.slice(1)));
+export const sector = d => (d === 'M' ? 0 : parseInt(d.slice(1), 10));
 export const points = d => mult(d) * sector(d);
 export const isDouble = d => d[0] === 'D';
 
 export function isValidDart(d) {
   if (d === 'M') return true;
-  const m = /^([SDT])(\d{1,2})$/.exec(d);
+  const m = /^([SDT])(\d{1,2})([io]?)$/.exec(d);
   if (!m) return false;
   const n = Number(m[2]);
+  if (m[3] && (m[1] !== 'S' || n === 25)) return false;
   return (n >= 1 && n <= 20) || (n === 25 && m[1] !== 'T');
 }
 
 export function label(d) {
   if (d === 'M') return 'Pudło';
   if (d === 'D25') return '50';
-  return d[0] === 'S' ? d.slice(1) : d;
+  return d[0] === 'S' ? String(sector(d)) : d;
 }
 
 // Na którą podwójną gracz rzuca przy danym wyniku. Przy 50 zamiaru nie znamy

@@ -35,7 +35,7 @@ function landing(x, y) {
   if (r <= 15.9) return 'S25';
   if (r > 170) return 'M';
   const n = ORDER[Math.floor(((Math.atan2(x, -y) * 180) / Math.PI + 369) / 18) % 20];
-  return (r >= 162 ? 'D' : r >= 99 && r <= 107 ? 'T' : 'S') + n;
+  return r >= 162 ? 'D' + n : r > 107 ? `S${n}o` : r >= 99 ? 'T' + n : `S${n}i`;
 }
 
 export function throwAt(target, spread, rnd = Math.random) {

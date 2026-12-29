@@ -193,7 +193,7 @@ function throwDart(d, byBot = false) {
   if (st.justWonLeg) showWin(st);
 }
 // ---------- poprawianie jednej lotki ----------
-let fixing = null; // { v: numer kolejki, i: numer lotki, mod }
+let fixing = null; // { v: numer kolejki, i: numer lotki, mod, part: część pojedynczej 'i' | 'o' | '' }
 const slotBtns = (x, v) => x.darts.map((d, i) => `<button class="in" data-act="fix" data-v="${v}" data-i="${i}">${label(d)}</button>`).join('');
 function fixList(only) {
   const st = replay(current), all = visitsOf(st), rows = [];
@@ -206,8 +206,8 @@ function fixList(only) {
 }
 function fixDialog() {
   const x = visitsOf(replay(current))[fixing.v], md = fixing.mod, key = (d, t, off) => `<button data-act="fixPick" data-v="${d}" ${off ? 'disabled' : ''}>${t}</button>`;
-  openDialog(`<h1>Zamiast ${label(x.darts[fixing.i])} wpisz</h1><p class="note">${esc(nameOf(current.players[x.p]))}, ${fixing.i + 1}. lotka kolejki</p><div class="stack"><div class="seg">${[['S', 'Pojedyncza'], ['D', 'Double'], ['T', 'Triple']].map(([v, t]) => `<button data-act="fixMod" data-v="${v}" aria-pressed="${md === v}">${t}</button>`).join('')}</div>
-    <div class="fixpad">${Array.from({ length: 20 }, (_, i) => key(md + (i + 1), (md === 'S' ? '' : md) + (i + 1))).join('')}</div><div class="fixpad rest">${key('S25', '25')}${key('D25', '50')}${key('M', 'Pudło')}</div>${cancelBtn}</div>`);
+  openDialog(`<h1>Zamiast ${label(x.darts[fixing.i])} wpisz</h1><p class="note">${esc(nameOf(current.players[x.p]))}, ${fixing.i + 1}. lotka kolejki</p><div class="stack"><div class="seg">${[['S', 'Pojedyncza'], ['D', 'Double'], ['T', 'Triple']].map(([v, t]) => `<button data-act="fixMod" data-v="${v}" aria-pressed="${md === v}">${t}</button>`).join('')}</div>${md === 'S' ? `<div class="seg" role="group" aria-label="Część pola">${[['i', 'Przy środku'], ['o', 'Przy podwójnej'], ['', 'Nie wiem']].map(([v, t]) => `<button data-act="fixPart" data-v="${v}" aria-pressed="${fixing.part === v}">${t}</button>`).join('')}</div>` : ''}
+    <div class="fixpad">${Array.from({ length: 20 }, (_, i) => key(md + (i + 1) + (md === 'S' ? fixing.part : ''), (md === 'S' ? '' : md) + (i + 1))).join('')}</div><div class="fixpad rest">${key('S25', '25')}${key('D25', '50')}${key('M', 'Pudło')}</div>${cancelBtn}</div>`);
 }
 function applyFix(r) {
   const edited = fixing.v; fixing = null; dlg.close(); release();
@@ -551,7 +551,8 @@ const actions = {
   botSave: () => { const f = botForm, seat = `bot:${f.level}:${f.dbl}`; if (f.index === null) setup.seats.push(seat); else setup.seats[f.index] = seat; dlg.close(); saveSetup(); },
   skip: () => { release(); drawGame(); },
   fixList: b => fixList(b.v),
-  fix: b => { const v = Number(b.v), i = Number(b.i), d = visitsOf(replay(current))[v]?.darts[i]; if (!d) return; fixing = { v, i, mod: d === 'M' || d.endsWith('25') ? 'S' : d[0] }; fixDialog(); },
+  fix: b => { const v = Number(b.v), i = Number(b.i), d = visitsOf(replay(current))[v]?.darts[i]; if (!d) return; fixing = { v, i, mod: d === 'M' || d.endsWith('25') ? 'S' : d[0], part: /[io]$/.exec(d)?.[0] ?? '' }; fixDialog(); },
+  fixPart: b => { fixing.part = b.v; fixDialog(); },
   fixMod: b => { fixing.mod = b.v; fixDialog(); },
   fixPick: b => {
     const r = amend(current, fixing.v, fixing.i, b.v); if (!r.dropped) return applyFix(r);

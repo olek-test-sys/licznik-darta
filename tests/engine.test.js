@@ -110,9 +110,9 @@ test('rozkład kolejek i średnia według numeru kolejki', () => {
 test('tarcza: punkt dotknięcia daje właściwe pole', async () => {
   const { dartAt, ORDER } = await import('../docs/dartboard.js');
   assert.equal(dartAt(0, 0), 'D25'); assert.equal(dartAt(0, 28), 'S25'); assert.equal(dartAt(0, -151), null);
-  ORDER.forEach((n, i) => { for (const off of [-8.5, 0, 8.5]) for (const [r, m] of [[32, 'S'], [69, 'S'], [73, 'T'], [97, 'T'], [101, 'S'], [127, 'S'], [131, 'D'], [148, 'D']]) {
+  ORDER.forEach((n, i) => { for (const off of [-8.5, 0, 8.5]) for (const [r, m, part = ''] of [[32, 'S', 'i'], [69, 'S', 'i'], [73, 'T'], [97, 'T'], [101, 'S', 'o'], [127, 'S', 'o'], [131, 'D'], [148, 'D']]) {
     const a = ((i * 18 + off) * Math.PI) / 180;
-    assert.equal(dartAt(r * Math.sin(a), -r * Math.cos(a)), m + n);
+    assert.equal(dartAt(r * Math.sin(a), -r * Math.cos(a)), m + n + part);
   } });
   assert.equal(dartAt(85, 0), 'T6'); assert.equal(dartAt(0, 85), 'T3'); assert.equal(dartAt(-85, 0), 'T11');
 });
@@ -247,4 +247,17 @@ test('uciekające lotki, fazy lega i szanse', async () => {
   assert.deepEqual(d20.miss, { single: 0, out: 1, near: 0, other: 1 }); assert.equal(d16.hits, 1);
   assert.deepEqual(s.phases, [180, 81, 40]); assert.equal(s.firstLeg, null);
   assert.deepEqual(s.finishes.map(f => [f.n, f.won]), [[1, 1], [0, 0], [1, 0]]);
+});
+test('część pojedynczego pola nie zmienia gry, a statystyki ją rozróżniają', async () => {
+  const { label, sector } = await import('../docs/engine.js'), { missKind } = await import('../docs/stats.js'), { board } = await import('../docs/charts.js');
+  for (const d of ['S20i', 'S1o', 'S20', 'S25', 'D25']) assert.ok(isValidDart(d), d);
+  for (const d of ['S25i', 'T20i', 'D5o', 'S21i', 'S20x', 'S0o']) assert.ok(!isValidDart(d), d);
+  assert.equal(label('S20i'), '20'); assert.equal(points('S19o'), 19); assert.equal(sector('S7o'), 7); assert.equal(missKind(16, 'S16o'), 'single');
+  const plain = 'S20 T20 S5 S1 S20 S20 S20 S20 S20', parts = 'S20i T20 S5o S1o S20o S20i S20 S20o S20i';
+  const a = compute([{ match: mk(plain, {}, 1), p: 0 }]), b = compute([{ match: mk(parts, {}, 1), p: 0 }]);
+  assert.deepEqual({ ...a, regions: 0 }, { ...b, regions: 0 });
+  assert.deepEqual(b.regions, { S20i: 3, T20: 1, S5o: 1, S1o: 1, S20o: 2, S20: 1 });
+  const svg = board(b.regions, b.darts);
+  assert.match(svg, /Pojedyncza 20 przy środku: 3 z 9 lotek, 33%\. Bez podanej części: 1"/); assert.match(svg, /Pojedyncza 5 przy podwójnej: 1 z 9 lotek, 11%"/);
+  assert.match(svg, /bez podanej części pola: 1 z 9/); assert.doesNotMatch(board({ S20i: 1 }, 1), /bez podanej części/);
 });

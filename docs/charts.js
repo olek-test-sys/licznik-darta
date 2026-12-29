@@ -36,17 +36,20 @@ export function columns(items, axis) {
 }
 
 // Tarcza jako mapa: im jaśniejsze pole, tym częściej trafiane.
+// Rzuty w pojedynczą bez podanej części (starsze, z klawiatury) dzielimy po połowie na obie części, a opis mówi o nich osobno.
 const RAMP = [0, 1, 2, 3, 4, 5].map(i => `var(--r${i})`);
 export function board(regions, darts) {
-  const max = Math.max(1, ...Object.entries(regions).filter(([d]) => d !== 'M').map(([, n]) => n));
+  const vague = Object.entries(regions).reduce((a, [d, n]) => a + (/^S\d+$/.test(d) && d !== 'S25' ? n : 0), 0);
+  const heat = d => (regions[d] || 0) + (/[io]$/.test(d) ? (regions[d.slice(0, -1)] || 0) / 2 : 0);
+  const max = Math.max(1, heat('S25'), heat('D25'), ...ORDER.flatMap(n => [`S${n}i`, `S${n}o`, 'T' + n, 'D' + n].map(heat)));
   const color = n => (n ? RAMP[Math.max(1, Math.ceil(Math.sqrt(n / max) * 5))] : RAMP[0]);
   const pt = (r, deg) => { const a = ((deg - 90) * Math.PI) / 180; return `${(r * Math.cos(a)).toFixed(2)} ${(r * Math.sin(a)).toFixed(2)}`; };
-  const names = { S: 'Pojedyncza', D: 'Podwójna', T: 'Potrójna' };
-  const attrs = (d, name) => { const n = regions[d] || 0; return `class="bed" fill="${color(n)}" data-tip="${name}: ${n} z ${darts} lotek, ${perc((n / darts) * 100)}"`; };
-  const bed = (n, i, r1, r2, m) => { const a = i * 18 - 9, b = a + 18; return `<path ${attrs(m + n, `${names[m]} ${n}`)} d="M${pt(r1, a)}L${pt(r2, a)}A${r2} ${r2} 0 0 1 ${pt(r2, b)}L${pt(r1, b)}A${r1} ${r1} 0 0 0 ${pt(r1, a)}z"/>`; };
+  const names = { S: 'Pojedyncza', D: 'Podwójna', T: 'Potrójna' }, parts = { i: ' przy środku', o: ' przy podwójnej', '': '' };
+  const attrs = (d, name) => { const n = regions[d] || 0, old = /[io]$/.test(d) ? regions[d.slice(0, -1)] || 0 : 0; return `class="bed" fill="${color(heat(d))}" data-tip="${name}: ${n} z ${darts} lotek, ${perc((n / darts) * 100)}${old ? `. Bez podanej części: ${old}` : ''}"`; };
+  const bed = (n, i, r1, r2, m, part = '') => { const a = i * 18 - 9, b = a + 18; return `<path ${attrs(m + n + part, `${names[m]} ${n}${parts[part]}`)} d="M${pt(r1, a)}L${pt(r2, a)}A${r2} ${r2} 0 0 1 ${pt(r2, b)}L${pt(r1, b)}A${r1} ${r1} 0 0 0 ${pt(r1, a)}z"/>`; };
   return figure(`<svg viewBox="-170 -170 340 340" role="group" aria-label="Mapa trafień na tarczy">
-    ${ORDER.map((n, i) => bed(n, i, 25, 82, 'S') + bed(n, i, 82, 98, 'T') + bed(n, i, 98, 128, 'S') + bed(n, i, 128, 144, 'D') + `<text transform="translate(${pt(158, i * 18)})" dy="5" text-anchor="middle" style="font-size:14px;fill:var(--ink)">${n}</text>`).join('')}
+    ${ORDER.map((n, i) => bed(n, i, 25, 82, 'S', 'i') + bed(n, i, 82, 98, 'T') + bed(n, i, 98, 128, 'S', 'o') + bed(n, i, 128, 144, 'D') + `<text transform="translate(${pt(158, i * 18)})" dy="5" text-anchor="middle" style="font-size:14px;fill:var(--ink)">${n}</text>`).join('')}
     <circle r="25" ${attrs('S25', 'Zewnętrzny bull (25)')}/><circle r="12" ${attrs('D25', 'Środek (50)')}/></svg>`,
-  'Dotknij pola, żeby zobaczyć liczbę trafień. Pojedyncze pole świeci się w obu częściach, bo aplikacja nie wie, w którą trafiłeś.',
-  `<div class="legend"><span><svg viewBox="0 0 72 12" style="width:72px;height:12px">${RAMP.map((c, i) => `<rect x="${i * 12}" width="11" height="12" fill="${c}"/>`).join('')}</svg>rzadko do często</span></div>`);
+  'Dotknij pola, żeby zobaczyć liczbę trafień.',
+  `<div class="legend"><span><svg viewBox="0 0 72 12" style="width:72px;height:12px">${RAMP.map((c, i) => `<rect x="${i * 12}" width="11" height="12" fill="${c}"/>`).join('')}</svg>rzadko do często</span></div>${vague ? `<p class="note">Pojedyncze bez podanej części pola: ${vague} z ${darts} lotek. To starsze rzuty i te wpisane z klawiatury, na mapie podzielone po połowie.</p>` : ''}`);
 }
